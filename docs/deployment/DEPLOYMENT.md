@@ -21,7 +21,7 @@ Compose 使用部署目录的 `.env`，同名 shell 环境变量优先。[完整
 | `STACKNEST_POSTGRES_PASSWORD`       | 与 `STACKNEST_DATABASE_URL` 的密码一致           |
 | `STACKNEST_DATABASE_URL`            | 容器内数据库地址使用 `postgres:5432`             |
 | `STACKNEST_AUTH_ADMIN_EMAIL`        | 初始管理员邮箱                                   |
-| `STACKNEST_AUTH_SUPER_ADMIN_EMAIL`  | 留空沿用初始管理员；指定时须为已有管理员         |
+| `STACKNEST_AUTH_SUPER_ADMIN_EMAIL`  | 指定可授权其他超管的账号，默认沿用初始管理员，须已有管理权限 |
 | `STACKNEST_AUTH_INITIAL_USER_EMAIL` | 可选初始普通成员                                 |
 | `STACKNEST_AUTH_SECRET`             | 至少 32 字节随机密钥，升级和迁移保留原值         |
 | `STACKNEST_SMTP_HOST / PORT`        | 隐式 TLS SMTP，默认 `smtp.qq.com:465`            |

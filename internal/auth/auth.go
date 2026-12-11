@@ -29,7 +29,7 @@ var (
 	ErrInvalidCode  = errors.New("invalid or expired code")
 	ErrInvalidEmail = errors.New("invalid email")
 	ErrCannotDelete = errors.New("cannot delete this user")
-	ErrForbidden    = errors.New("operation requires the configured super administrator or targets a protected account")
+	ErrForbidden    = errors.New("insufficient role or protected account")
 	ErrRoleConflict = errors.New("user role changed")
 )
 
@@ -39,6 +39,9 @@ type User struct {
 	Email     string    `json:"email"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"createdAt"`
+	// 以下字段只在成员列表查询时填充，不随会话或角色响应自动输出。
+	ActiveSessions int        `json:"-"`
+	LastLoginAt    *time.Time `json:"-"`
 }
 
 // Store 负责验证码、会话和允许登录的邮箱的持久化。
@@ -47,13 +50,14 @@ type Store interface {
 	FindUserByEmail(ctx context.Context, email string) (User, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	AddUser(ctx context.Context, email, role string) (User, error)
-	ChangeUserRole(ctx context.Context, id, expected, role, protectedEmail, bootstrapEmail string) (User, error)
+	AddAdministrator(ctx context.Context, email, actorID, superAdminEmail string) (User, error)
+	ChangeUserRole(ctx context.Context, change RoleChange) (User, error)
 	DeleteUser(ctx context.Context, id string) (string, error)
 	SaveChallenge(ctx context.Context, userID, codeHash string, sentAt, expiresAt time.Time) error
 	DiscardChallenge(ctx context.Context, userID, codeHash string) error
 	ExchangeChallenge(ctx context.Context, userID, codeHash, tokenHash string, now, sessionExpiresAt time.Time) error
 	FindSession(ctx context.Context, tokenHash string, now time.Time) (User, error)
-	DeleteSession(ctx context.Context, tokenHash string) error
+	DeleteSession(ctx context.Context, tokenHash string, now time.Time) (User, error)
 }
 
 // Mailer 发送一次性登录验证码和可选的用户邀请。
@@ -148,6 +152,15 @@ func (s *Service) RequestCode(ctx context.Context, rawEmail string) error {
 	return nil
 }
 
+// RejectedLogin 仅为内部审计附带已知账号，不把失败尝试当作已认证身份。
+type RejectedLogin struct{ Account User }
+
+// Error 对未知账号和验证码错误使用相同描述。
+func (*RejectedLogin) Error() string { return ErrInvalidCode.Error() }
+
+// Unwrap 保留统一的验证码错误处理。
+func (*RejectedLogin) Unwrap() error { return ErrInvalidCode }
+
 // VerifyCode 消费验证码并创建新的可撤销会话。
 func (s *Service) VerifyCode(ctx context.Context, rawEmail, code string) (User, string, error) {
 	email, err := NormalizeEmail(rawEmail)
@@ -173,6 +186,9 @@ func (s *Service) VerifyCode(ctx context.Context, rawEmail, code string) (User, 
 	token := base64.RawURLEncoding.EncodeToString(bytes)
 	now := s.now().UTC()
 	if err := s.store.ExchangeChallenge(ctx, user.ID, s.codeHash(user.ID, code), TokenHash(token), now, now.Add(SessionTTL)); err != nil {
+		if errors.Is(err, ErrInvalidCode) {
+			return User{}, "", &RejectedLogin{Account: user}
+		}
 		return User{}, "", err
 	}
 	return s.effectiveUser(user), token, nil
@@ -187,12 +203,12 @@ func (s *Service) CurrentUser(ctx context.Context, token string) (User, error) {
 	return s.effectiveUser(user), err
 }
 
-// Logout 删除当前令牌对应的服务端会话。
-func (s *Service) Logout(ctx context.Context, token string) error {
+// Logout 仅在确实撤销有效会话时返回退出账号。
+func (s *Service) Logout(ctx context.Context, token string) (User, error) {
 	if len(token) != 43 {
-		return nil
+		return User{}, nil
 	}
-	return s.store.DeleteSession(ctx, TokenHash(token))
+	return s.store.DeleteSession(ctx, TokenHash(token), s.now().UTC())
 }
 
 // ListUsers 返回全部获准登录的邮箱。

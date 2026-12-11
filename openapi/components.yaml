@@ -301,7 +301,7 @@ components:
       properties:
         id: {type: string}
         createdAt: {type: string, format: date-time}
-        action: {type: string, enum: [create, upload, update, rollback, delete, edit, export, pause, resume, draft, publish, discard, app-deploy, app-cancel, app-start, app-stop, app-restart, app-delete, app-image-delete, network, app-limits, user-add, user-role, user-delete, token-create, token-revoke]}
+        action: {type: string, enum: [create, upload, update, rollback, delete, edit, export, pause, resume, draft, publish, discard, app-deploy, app-cancel, app-start, app-stop, app-restart, app-delete, app-image-delete, network, app-limits, user-add, user-role, user-delete, token-create, token-revoke, login, logout]}
         actor: {type: string}
         tokenName: {type: string}
         tokenId: {type: string}
@@ -373,13 +373,27 @@ components:
         role:
           type: string
           enum: [superadmin, admin, user]
+        roleProtected:
+          type: boolean
+          description: 成员列表中由部署配置保护的账号，不能通过界面调整角色
+        activeSessions:
+          type: integer
+          minimum: 0
+          description: 仅成员列表对超管或本人返回，未过期的会话数不代表在线人数
+        lastLoginAt:
+          type: string
+          format: date-time
+          description: 仅成员列表对超管或本人返回，取有效会话和保留日志中最近一次成功登录
         createdAt:
           type: string
           format: date-time
     UserListResponse:
       type: object
-      required: [users]
+      required: [users, canManageSuperAdmins]
       properties:
+        canManageSuperAdmins:
+          type: boolean
+          description: 仅部署指定的超管可以授予或撤销其他超管
         invitationLoginUrl:
           type: string
           format: uri

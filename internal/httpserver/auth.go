@@ -238,6 +238,10 @@ func (s *Server) VerifyLoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	user, token, err := s.auth.VerifyCode(r.Context(), input.Email, input.Code)
 	if errors.Is(err, auth.ErrInvalidCode) {
+		var rejected *auth.RejectedLogin
+		if errors.As(err, &rejected) {
+			s.recordLogin(r, rejected.Account, "login", "failed", "验证码无效或已过期，未建立会话")
+		}
 		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "验证码无效或已过期"})
 		return
 	}
@@ -247,7 +251,19 @@ func (s *Server) VerifyLoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, r, token, int(auth.SessionTTL.Seconds()))
+	s.recordLogin(r, user, "login", "succeeded", "已通过邮箱验证码登录")
 	writeJSON(w, http.StatusOK, authUserResponse(user))
+}
+
+// recordLogin 只记录真实账号的验证结果和主动退出，不保存验证码、IP 或会话标识。
+func (s *Server) recordLogin(r *http.Request, user auth.User, action, status, message string) {
+	if s.config.Activity == nil || user.ID == "" {
+		return
+	}
+	event := activity.Event{ID: requestID(r), CreatedAt: time.Now().UTC(), ActorID: user.ID, Actor: user.Email, Action: action, Status: status, Message: message}
+	if err := s.config.Activity.Append(event); err != nil {
+		slog.ErrorContext(r.Context(), "record login activity", "request_id", event.ID, "error", err)
+	}
 }
 
 // GetAuthSession 返回当前登录用户。
@@ -268,11 +284,13 @@ func (s *Server) GetAuthSession(w http.ResponseWriter, r *http.Request) {
 // Logout 撤销会话并删除浏览器 Cookie。
 func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookieName(r)); err == nil {
-		if err := s.auth.Logout(r.Context(), cookie.Value); err != nil {
+		user, err := s.auth.Logout(r.Context(), cookie.Value)
+		if err != nil {
 			slog.ErrorContext(r.Context(), "logout failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "退出登录失败"})
 			return
 		}
+		s.recordLogin(r, user, "logout", "succeeded", "已主动退出本次会话")
 	}
 	setSessionCookie(w, r, "", -1)
 	w.WriteHeader(http.StatusNoContent)
@@ -286,12 +304,29 @@ func (s *Server) ListUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "用户列表加载失败"})
 		return
 	}
-	response := generated.UserListResponse{Users: make([]generated.AuthUser, 0, len(users))}
+	actor := s.requestUser(r)
+	response := generated.UserListResponse{Users: make([]generated.AuthUser, 0, len(users)), CanManageSuperAdmins: s.auth.CanManageSuperAdmins(actor)}
+	var lastLogins map[string]time.Time
+	if s.config.Activity != nil {
+		lastLogins, err = s.config.Activity.LastLogins(r.Context())
+		if err != nil {
+			slog.WarnContext(r.Context(), "read recent logins", "error", err)
+		}
+	}
 	if loginURL, err := auth.NormalizeInvitationURL(s.config.InvitationLoginURL); err == nil {
 		response.InvitationLoginUrl = &loginURL
 	}
 	for _, user := range users {
-		response.Users = append(response.Users, authUserResponse(user))
+		item := authUserResponse(user)
+		protected := s.auth.RoleProtected(user)
+		item.RoleProtected = &protected
+		if actor.Role == auth.RoleSuperAdmin || actor.ID == user.ID {
+			item.ActiveSessions, item.LastLoginAt = &user.ActiveSessions, user.LastLoginAt
+			if last, ok := lastLogins[user.ID]; ok && (item.LastLoginAt == nil || last.After(*item.LastLoginAt)) {
+				item.LastLoginAt = &last
+			}
+		}
+		response.Users = append(response.Users, item)
 	}
 	writeJSON(w, http.StatusOK, response)
 }

@@ -13,7 +13,13 @@ import (
 // GetActivity 在服务端保留的日志中筛选并分页，不将他人记录计入普通用户的总数。
 func (s *Server) GetActivity(w http.ResponseWriter, r *http.Request, params generated.GetActivityParams) {
 	user := s.requestUser(r)
-	query := activity.Query{UserID: user.ID, IsAdmin: auth.IsAdmin(user.Role), Page: 1, PageSize: 50}
+	query := activity.Query{UserID: user.ID, IsAdmin: auth.IsAdmin(user.Role), IsSuperAdmin: user.Role == auth.RoleSuperAdmin, Page: 1, PageSize: 50}
+	if params.ActorId != nil {
+		query.ActorID = params.ActorId.String()
+	}
+	if params.Category != nil {
+		query.Category = string(*params.Category)
+	}
 	if params.Page != nil {
 		query.Page = *params.Page
 	}

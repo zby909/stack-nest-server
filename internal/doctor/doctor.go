@@ -91,7 +91,7 @@ func Inspect(ctx context.Context, cfg config.Config) Report {
 		var adminRole, superRole string
 		err = db.QueryRowContext(task, "SELECT role FROM auth_users WHERE email=$1", cfg.AuthAdminEmail).Scan(&adminRole)
 		superErr := db.QueryRowContext(task, "SELECT role FROM auth_users WHERE email=$1", cfg.AuthSuperAdminEmail).Scan(&superRole)
-		if err != nil || superErr != nil || adminRole != auth.RoleAdmin || superRole != auth.RoleAdmin {
+		if err != nil || superErr != nil || !auth.IsAdmin(adminRole) || !auth.IsAdmin(superRole) {
 			report.add("roles", "fail", "部署配置指定的管理员和超管必须是已有管理员账号")
 		} else {
 			report.add("roles", "pass", "管理员及超管配置与数据库一致")

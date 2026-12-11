@@ -6,7 +6,7 @@ paths:
   /api/users/{id}/role:
     put:
       summary: 超管调整现有用户角色
-      description: 仅配置的超管可调用；保护部署指定的管理员及超管。成功后撤销目标用户的所有会话和验证码，项目归属不变。不发送邀请。
+      description: 超管可在普通用户与管理员间调整角色。仅部署指定的超管可在管理员与超管间调整角色。禁止修改自己或部署指定的账号。成功后撤销目标用户的所有会话和验证码，项目归属不变，不发送邀请。
       parameters:
         - name: id
           in: path
@@ -21,8 +21,8 @@ paths:
               additionalProperties: false
               required: [role, expectedRole]
               properties:
-                role: {type: string, enum: [admin, user]}
-                expectedRole: {type: string, enum: [admin, user]}
+                role: {type: string, enum: [superadmin, admin, user]}
+                expectedRole: {type: string, enum: [superadmin, admin, user]}
       responses:
         '200':
           description: 角色已变更，返回更新后的用户

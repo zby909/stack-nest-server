@@ -42,7 +42,7 @@ func (s *Store) BootstrapUsers(ctx context.Context, adminEmail, initialUserEmail
 		}
 	} else {
 		var role string
-		if err := tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE email=$1", adminEmail).Scan(&role); err != nil || role != auth.RoleAdmin {
+		if err := tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE email=$1", adminEmail).Scan(&role); err != nil || !auth.IsAdmin(role) {
 			return errors.New("configured admin email does not match the existing admin")
 		}
 	}
@@ -62,9 +62,11 @@ func (s *Store) FindUserByEmail(ctx context.Context, email string) (auth.User, e
 	return user, nil
 }
 
-// ListUsers 返回登录白名单及角色。
+// ListUsers 一次查询成员和未过期的会话，只返回会话计数和最近创建时间。
 func (s *Store) ListUsers(ctx context.Context) ([]auth.User, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,email,role,created_at FROM auth_users ORDER BY created_at,id")
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.email,u.role,u.created_at,count(s.id),max(s.created_at)
+		FROM auth_users u LEFT JOIN auth_sessions s ON u.id=s.user_id AND s.expires_at>now()
+		GROUP BY u.id ORDER BY u.created_at,u.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list auth users: %w", err)
 	}
@@ -72,7 +74,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]auth.User, error) {
 	users := make([]auth.User, 0)
 	for rows.Next() {
 		var user auth.User
-		if err := rows.Scan(&user.ID, &user.Email, &user.Role, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.Role, &user.CreatedAt, &user.ActiveSessions, &user.LastLoginAt); err != nil {
 			return nil, fmt.Errorf("scan auth user: %w", err)
 		}
 		users = append(users, user)
@@ -83,7 +85,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]auth.User, error) {
 	return users, nil
 }
 
-// AddUser 只保存普通用户或管理员，超管始终由实例部署配置指定。
+// AddUser 新建邮箱只允许普通用户或管理员，超管须单独授权。
 func (s *Store) AddUser(ctx context.Context, email, role string) (auth.User, error) {
 	if role != auth.RoleUser && role != auth.RoleAdmin {
 		return auth.User{}, auth.ErrForbidden
@@ -118,7 +120,7 @@ func (s *Store) DeleteUser(ctx context.Context, id string) (string, error) {
 		return "", auth.ErrCannotDelete
 	}
 	var adminID string
-	err = tx.QueryRowContext(ctx, "SELECT id FROM auth_users WHERE role=$1 ORDER BY created_at,id LIMIT 1 FOR UPDATE", auth.RoleAdmin).Scan(&adminID)
+	err = tx.QueryRowContext(ctx, "SELECT id FROM auth_users WHERE role IN ($1,$2) ORDER BY created_at,id LIMIT 1 FOR UPDATE", auth.RoleAdmin, auth.RoleSuperAdmin).Scan(&adminID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errors.New("cannot transfer projects: administrator is missing")
 	}
@@ -240,10 +242,15 @@ func (s *Store) FindSession(ctx context.Context, tokenHash string, now time.Time
 	return user, nil
 }
 
-// DeleteSession 撤销一个会话。
-func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM auth_sessions WHERE id=$1", tokenHash)
-	return err
+// DeleteSession 原子撤销有效会话，重复退出时不再产生登录记录。
+func (s *Store) DeleteSession(ctx context.Context, tokenHash string, now time.Time) (auth.User, error) {
+	var user auth.User
+	err := s.db.QueryRowContext(ctx, `DELETE FROM auth_sessions s USING auth_users u
+		WHERE s.id=$1 AND s.user_id=u.id AND s.expires_at>$2 RETURNING u.id,u.email`, tokenHash, now).Scan(&user.ID, &user.Email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.User{}, nil
+	}
+	return user, err
 }
 
 // uniqueViolation 识别 PostgreSQL 唯一约束冲突。

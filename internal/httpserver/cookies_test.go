@@ -66,9 +66,9 @@ func (s *cookieStore) FindSession(_ context.Context, hash string, _ time.Time) (
 }
 
 // DeleteSession 记录实际撤销的会话，避免注销时删除错误 Cookie 对应的令牌。
-func (s *cookieStore) DeleteSession(_ context.Context, hash string) error {
+func (s *cookieStore) DeleteSession(_ context.Context, hash string, _ time.Time) (auth.User, error) {
 	s.deletedHash = hash
-	return nil
+	return auth.User{}, nil
 }
 
 // TestSessionCookieScope 检查 TLS 和受代理保护的 HTTPS 使用浏览器强制的主机隔离。

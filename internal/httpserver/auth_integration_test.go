@@ -273,8 +273,18 @@ func TestEmailAuthIntegration(t *testing.T) {
 	if err := json.Unmarshal(call(http.MethodGet, "/api/activity", "", adminCookie).Body.Bytes(), &allEvents); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownEvents.Events) == 0 || len(otherEvents.Events) != 1 || len(allEvents.Events) <= len(ownEvents.Events) {
+	if len(ownEvents.Events) == 0 || len(otherEvents.Events) != 2 || len(allEvents.Events) <= len(ownEvents.Events) {
 		t.Fatalf("activity isolation failed: own=%d other=%d admin=%d", len(ownEvents.Events), len(otherEvents.Events), len(allEvents.Events))
+	}
+	for _, event := range otherEvents.Events {
+		if event.Actor != "other@example.com" {
+			t.Fatal("unrelated activity visible to another user")
+		}
+	}
+	for _, event := range allEvents.Events {
+		if event.Action == "login" && event.Actor != "admin@example.com" {
+			t.Fatal("admin saw another account's login")
+		}
 	}
 	for _, event := range ownEvents.Events {
 		if event.ActorID != owner.ID && event.ProjectOwnerID != owner.ID {

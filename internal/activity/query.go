@@ -15,6 +15,8 @@ var ErrInvalidQuery = errors.New("invalid activity query")
 type Query struct {
 	UserID                               string
 	IsAdmin                              bool
+	IsSuperAdmin                         bool
+	ActorID, Category                    string
 	Page, PageSize                       int
 	Slug, Action, Status, Actor, Keyword string
 	From, To                             time.Time
@@ -39,10 +41,43 @@ func (q Query) Validate() error {
 	if q.Status != "" && !generated.ActivityEventStatus(q.Status).Valid() {
 		return ErrInvalidQuery
 	}
+	if q.Category != "" && !generated.GetActivityParamsCategory(q.Category).Valid() {
+		return ErrInvalidQuery
+	}
 	if !q.From.IsZero() && !q.To.IsZero() && !q.From.Before(q.To) {
 		return ErrInvalidQuery
 	}
 	return nil
+}
+
+// LastLogins 一次读取保留的登录记录，不把登录失败或退出算作最近登录。
+func (s *Store) LastLogins(ctx context.Context) (map[string]time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events, err := s.readEvents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	last := make(map[string]time.Time)
+	for _, event := range events {
+		if event.Action == "login" && event.Status == "succeeded" && event.ActorID != "" && event.CreatedAt.After(last[event.ActorID]) {
+			last[event.ActorID] = event.CreatedAt
+		}
+	}
+	return last, nil
+}
+
+// visible 登录尝试只对本人及超管可见，其他操作沿用项目和操作者可见范围。
+func (q Query) visible(event Event) bool {
+	login := event.Action == "login" || event.Action == "logout"
+	if q.ActorID != "" && event.ActorID != q.ActorID || q.Category == "auth" && !login || q.Category == "operation" && login {
+		return false
+	}
+	self := q.UserID != "" && q.UserID == event.ActorID
+	if login {
+		return self || q.IsSuperAdmin
+	}
+	return q.IsAdmin || self || q.UserID != "" && q.UserID == event.ProjectOwnerID
 }
 
 // Query 先按身份和条件过滤全部保留日志，再计算总数及当前页。
@@ -61,7 +96,7 @@ func (s *Store) Query(ctx context.Context, query Query) (Page, error) {
 	actor := strings.TrimSpace(query.Actor)
 	start := (query.Page - 1) * query.PageSize
 	for _, event := range events {
-		if !query.IsAdmin && (query.UserID == "" || event.ActorID != query.UserID && event.ProjectOwnerID != query.UserID) {
+		if !query.visible(event) {
 			continue
 		}
 		if query.Slug != "" && event.Slug != query.Slug || query.Action != "" && event.Action != query.Action || query.Status != "" && event.Status != query.Status {

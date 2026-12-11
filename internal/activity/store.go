@@ -97,7 +97,7 @@ func (s *Store) Append(event Event) error {
 
 // List 读取最近一百条完整记录，跳过进程中断留下的不完整尾行。
 func (s *Store) List() ([]Event, error) {
-	result, err := s.Query(context.Background(), Query{IsAdmin: true, Page: 1, PageSize: 100})
+	result, err := s.Query(context.Background(), Query{IsAdmin: true, IsSuperAdmin: true, Page: 1, PageSize: 100})
 	return result.Events, err
 }
 

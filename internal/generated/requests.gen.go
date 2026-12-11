@@ -9,6 +9,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for GetActivityParamsCategory.
+const (
+	Auth      GetActivityParamsCategory = "auth"
+	Operation GetActivityParamsCategory = "operation"
+)
+
+// Valid indicates whether the value is a known member of the GetActivityParamsCategory enum.
+func (e GetActivityParamsCategory) Valid() bool {
+	switch e {
+	case Auth:
+		return true
+	case Operation:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OperateAppJSONBodyAction.
 const (
 	Cancel  OperateAppJSONBodyAction = "cancel"
@@ -44,7 +62,11 @@ type GetActivityParams struct {
 	Action   *string `form:"action,omitempty" json:"action,omitempty"`
 	Status   *string `form:"status,omitempty" json:"status,omitempty"`
 	Actor    *string `form:"actor,omitempty" json:"actor,omitempty"`
-	Q        *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// ActorId 严格按操作者账号 ID 筛选
+	ActorId  *openapi_types.UUID        `form:"actorId,omitempty" json:"actorId,omitempty"`
+	Category *GetActivityParamsCategory `form:"category,omitempty" json:"category,omitempty"`
+	Q        *string                    `form:"q,omitempty" json:"q,omitempty"`
 
 	// From 包含此时间
 	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
@@ -52,6 +74,9 @@ type GetActivityParams struct {
 	// To 不包含此时间
 	To *time.Time `form:"to,omitempty" json:"to,omitempty"`
 }
+
+// GetActivityParamsCategory defines parameters for GetActivity.
+type GetActivityParamsCategory string
 
 // OperateAppJSONBody defines parameters for OperateApp.
 type OperateAppJSONBody struct {

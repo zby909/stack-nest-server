@@ -25,6 +25,8 @@ const (
 	ActivityEventActionDraft          ActivityEventAction = "draft"
 	ActivityEventActionEdit           ActivityEventAction = "edit"
 	ActivityEventActionExport         ActivityEventAction = "export"
+	ActivityEventActionLogin          ActivityEventAction = "login"
+	ActivityEventActionLogout         ActivityEventAction = "logout"
 	ActivityEventActionNetwork        ActivityEventAction = "network"
 	ActivityEventActionPause          ActivityEventAction = "pause"
 	ActivityEventActionPublish        ActivityEventAction = "publish"
@@ -69,6 +71,10 @@ func (e ActivityEventAction) Valid() bool {
 	case ActivityEventActionEdit:
 		return true
 	case ActivityEventActionExport:
+		return true
+	case ActivityEventActionLogin:
+		return true
+	case ActivityEventActionLogout:
 		return true
 	case ActivityEventActionNetwork:
 		return true
@@ -414,13 +420,21 @@ type AddUserRequestRole string
 
 // AddUserResponse defines model for AddUserResponse.
 type AddUserResponse struct {
-	CreatedAt time.Time           `json:"createdAt"`
-	Email     openapi_types.Email `json:"email"`
-	Id        string              `json:"id"`
+	// ActiveSessions 仅成员列表对超管或本人返回，未过期的会话数不代表在线人数
+	ActiveSessions *int                `json:"activeSessions,omitempty"`
+	CreatedAt      time.Time           `json:"createdAt"`
+	Email          openapi_types.Email `json:"email"`
+	Id             string              `json:"id"`
 
 	// Invitation sent 仅表示 SMTP 已接受，不保证进入收件箱；failed 时邮箱仍已添加，发送结果未能确认
-	Invitation InvitationStatus    `json:"invitation"`
-	Role       AddUserResponseRole `json:"role"`
+	Invitation InvitationStatus `json:"invitation"`
+
+	// LastLoginAt 仅成员列表对超管或本人返回，取有效会话和保留日志中最近一次成功登录
+	LastLoginAt *time.Time          `json:"lastLoginAt,omitempty"`
+	Role        AddUserResponseRole `json:"role"`
+
+	// RoleProtected 成员列表中由部署配置保护的账号，不能通过界面调整角色
+	RoleProtected *bool `json:"roleProtected,omitempty"`
 }
 
 // AddUserResponseRole defines model for AddUserResponse.Role.
@@ -428,10 +442,18 @@ type AddUserResponseRole string
 
 // AuthUser defines model for AuthUser.
 type AuthUser struct {
-	CreatedAt time.Time           `json:"createdAt"`
-	Email     openapi_types.Email `json:"email"`
-	Id        string              `json:"id"`
-	Role      AuthUserRole        `json:"role"`
+	// ActiveSessions 仅成员列表对超管或本人返回，未过期的会话数不代表在线人数
+	ActiveSessions *int                `json:"activeSessions,omitempty"`
+	CreatedAt      time.Time           `json:"createdAt"`
+	Email          openapi_types.Email `json:"email"`
+	Id             string              `json:"id"`
+
+	// LastLoginAt 仅成员列表对超管或本人返回，取有效会话和保留日志中最近一次成功登录
+	LastLoginAt *time.Time   `json:"lastLoginAt,omitempty"`
+	Role        AuthUserRole `json:"role"`
+
+	// RoleProtected 成员列表中由部署配置保护的账号，不能通过界面调整角色
+	RoleProtected *bool `json:"roleProtected,omitempty"`
 }
 
 // AuthUserRole defines model for AuthUser.Role.
@@ -643,6 +665,9 @@ type UploadStatus struct {
 
 // UserListResponse defines model for UserListResponse.
 type UserListResponse struct {
+	// CanManageSuperAdmins 仅部署指定的超管可以授予或撤销其他超管
+	CanManageSuperAdmins bool `json:"canManageSuperAdmins"`
+
 	// InvitationLoginUrl 已配置的固定 HTTPS 登录地址；未配置或无效时不返回，前端禁用发送邀请
 	InvitationLoginUrl *string    `json:"invitationLoginUrl,omitempty"`
 	Users              []AuthUser `json:"users"`

@@ -37,13 +37,13 @@ func TestSuperAdminRequiresExistingAdministrator(t *testing.T) {
 	for _, role := range []string{RoleUser, RoleAdmin, RoleSuperAdmin} {
 		service := &Service{store: superAdminStore{role: role}}
 		err := service.SetSuperAdmin(context.Background(), " OWNER@example.com ")
-		if (err == nil) != (role == RoleAdmin) {
+		if (err == nil) != IsAdmin(role) {
 			t.Fatalf("unexpected elevation result for %s: %v", role, err)
 		}
 		if err != nil && service.superAdminEmail != "" {
 			t.Fatal("failed elevation changed identity")
 		}
-		if role == RoleAdmin && service.superAdminEmail != "owner@example.com" {
+		if IsAdmin(role) && service.superAdminEmail != "owner@example.com" {
 			t.Fatal("identity was not normalized")
 		}
 	}

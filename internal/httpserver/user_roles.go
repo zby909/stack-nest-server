@@ -2,13 +2,14 @@ package httpserver
 
 import (
 	"errors"
-	"github.com/google/uuid"
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/google/uuid"
 	"stacknest/server/internal/activity"
 	"stacknest/server/internal/auth"
 	"stacknest/server/internal/generated"
-	"time"
 )
 
 // ChangeUserRole 仅超管可以修改现有用户角色，旧页面和受保护账号均不能被覆盖。
@@ -26,14 +27,14 @@ func (s *Server) ChangeUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if _, err := uuid.Parse(id); err != nil || (input.Role != auth.RoleAdmin && input.Role != auth.RoleUser) || (input.ExpectedRole != auth.RoleAdmin && input.ExpectedRole != auth.RoleUser) || input.Role == input.ExpectedRole {
-		writeJSON(w, 400, generated.ErrorResponse{Error: "请选择不同的有效角色"})
+	if _, err := uuid.Parse(id); err != nil || !auth.ValidRoleChange(input.ExpectedRole, input.Role) {
+		writeJSON(w, 400, generated.ErrorResponse{Error: "请逐级调整角色，只有管理员可设为超管"})
 		return
 	}
 	user, err := s.auth.ChangeUserRole(r.Context(), actor, id, input.ExpectedRole, input.Role)
 	switch {
 	case errors.Is(err, auth.ErrForbidden):
-		writeJSON(w, 403, generated.ErrorResponse{Error: "部署配置指定的管理员和超级管理员不可调整角色"})
+		writeJSON(w, 403, generated.ErrorResponse{Error: "无权调整该角色。仅部署指定的超管可授权或撤销其他超管，不能修改自己或部署指定的账号"})
 	case errors.Is(err, auth.ErrRoleConflict):
 		writeJSON(w, 409, generated.ErrorResponse{Error: "角色已变化，请刷新用户列表后重试"})
 	case errors.Is(err, auth.ErrNotFound):
