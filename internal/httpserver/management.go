@@ -70,10 +70,9 @@ func (s *Server) EditProject(w http.ResponseWriter, r *http.Request, slug genera
 		return
 	}
 	event.ProjectOwnerID = value.OwnerID
-	match, err := strconv.Unquote(params.IfMatch)
-	expectedAt, parseErr := time.Parse(time.RFC3339Nano, match)
-	if err != nil || parseErr != nil || !strings.HasPrefix(params.IfMatch, "\"") {
-		event.Message = "If-Match 必须是带双引号的项目更新时间"
+	expectedAt, ok := projectVersion(params.IfMatch)
+	if !ok {
+		event.Message = invalidProjectVersion
 		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: event.Message})
 		return
 	}

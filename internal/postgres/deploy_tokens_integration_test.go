@@ -111,6 +111,7 @@ func TestDeploymentTokenIntegration(t *testing.T) {
 	if err = store.DeleteDeployToken(ctx, p.ID, token.ID, owner); err != nil {
 		t.Fatal(err)
 	}
+	checkDeployTokenRoleCycle(t, store, p, admin, stranger)
 	for i := 0; i <= deploytoken.MaxTokens; i++ {
 		token, _, _ = deploytoken.New(p.ID, "quota", 30, true)
 		err = store.CreateDeployToken(ctx, token, owner)
@@ -131,5 +132,43 @@ func TestDeploymentTokenIntegration(t *testing.T) {
 	}
 	if len(items) != deploytoken.MaxTokens {
 		t.Fatal("wrong stored count")
+	}
+}
+
+// checkDeployTokenRoleCycle 验证重新授予管理员权限后，旧的跨用户凭据仍然失效。
+func checkDeployTokenRoleCycle(t *testing.T, store *Store, other project.Project, root, user auth.User) {
+	t.Helper()
+	ctx := t.Context()
+	own := project.Project{ID: uuid.NewString(), Slug: "own-" + uuid.NewString(), OwnerID: user.ID, Name: "Own", Status: "draft", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := store.Create(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Delete(ctx, own.Slug, "")
+	// 通过生产事务变更角色，保留同一用户的个人凭据。
+	change := func(role string) {
+		t.Helper()
+		var err error
+		user, err = store.ChangeUserRole(ctx, auth.RoleChange{
+			ActorID: root.ID, SuperAdminEmail: root.Email, TargetID: user.ID, Expected: user.Role, Role: role,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(auth.RoleAdmin)
+	personal, _, _ := deploytoken.New(own.ID, "personal", 30, true)
+	delegated, _, _ := deploytoken.New(other.ID, "delegated", 30, true)
+	for _, token := range []deploytoken.Token{personal, delegated} {
+		if err := store.CreateDeployToken(ctx, token, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(auth.RoleUser)
+	change(auth.RoleAdmin)
+	if _, err := store.AuthenticateDeployToken(ctx, delegated.Hash); !errors.Is(err, deploytoken.ErrInvalid) {
+		t.Errorf("old delegated grant revived: %v", err)
+	}
+	if _, err := store.AuthenticateDeployToken(ctx, personal.Hash); err != nil {
+		t.Errorf("personal grant invalid: %v", err)
 	}
 }

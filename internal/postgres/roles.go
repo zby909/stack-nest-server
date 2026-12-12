@@ -27,7 +27,7 @@ func (s *Store) AddAdministrator(ctx context.Context, email, actorID, superAdmin
 	}
 }
 
-// ChangeUserRole 在同一事务内复核操作者、变更目标角色、撤销验证码和会话。
+// ChangeUserRole 在同一事务内复核操作者、变更目标角色并清理失效凭据。
 func (s *Store) ChangeUserRole(ctx context.Context, change auth.RoleChange) (auth.User, error) {
 	id, expected, role := change.TargetID, change.Expected, change.Role
 	if change.ActorID == id || !auth.ValidRoleChange(expected, role) {
@@ -73,6 +73,12 @@ func (s *Store) ChangeUserRole(ctx context.Context, change auth.RoleChange) (aut
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_sessions WHERE user_id=$1", id); err != nil {
 		return user, err
+	}
+	// 降级时撤销跨用户授权，提升时也清除旧版本遗留的失效凭据，避免重新生效。
+	if role == auth.RoleUser || expected == auth.RoleUser {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM deploy_tokens WHERE creator_user_id=$1 AND owner_user_id<>$1", id); err != nil {
+			return user, err
+		}
 	}
 	user.Role = role
 	return user, tx.Commit()

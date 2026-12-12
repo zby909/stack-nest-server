@@ -38,11 +38,6 @@ func NewService(store Store, publisher Publisher) *Service {
 	}
 }
 
-// List 只加载当前用户有权管理的项目及版本。
-func (s *Service) List(ctx context.Context, actor Actor) ([]Project, error) {
-	return s.store.List(ctx, actor)
-}
-
 // Get 按 slug 查询项目。
 func (s *Service) Get(ctx context.Context, slug string) (Project, error) {
 	return s.store.Get(ctx, slug)
@@ -160,20 +155,20 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (CreatedProject
 // ValidSlug 供发布及恢复流程统一验证安全目录名。
 func ValidSlug(slug string) bool { return validSlugRE.MatchString(slug) }
 
-// DeleteAs 在文件暂存和数据库删除期间校验项目归属。
-func (s *Service) DeleteAs(ctx context.Context, slug string, actor Actor) error {
+// DeleteAs 在文件暂存前持锁复核归属、项目标识和确认时的版本。
+func (s *Service) DeleteAs(ctx context.Context, slug string, actor Actor, expectedAt *time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	value, err := s.store.Get(ctx, slug)
+	value, err := s.GetAs(ctx, slug, actor)
 	if err != nil {
 		return err
 	}
+	if expectedAt != nil && !value.UpdatedAt.Equal(*expectedAt) {
+		return ErrVersionConflict
+	}
 	ownerID := ""
 	if !actor.IsAdmin {
-		if actor.ID == "" || value.OwnerID != actor.ID {
-			return ErrNotFound
-		}
 		ownerID = actor.ID
 	}
 	deletion, err := s.publisher.StageDelete(ctx, slug)

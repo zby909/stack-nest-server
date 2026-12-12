@@ -52,17 +52,14 @@ func (q Query) Validate() error {
 
 // LastLogins 一次读取保留的登录记录，不把登录失败或退出算作最近登录。
 func (s *Store) LastLogins(ctx context.Context) (map[string]time.Time, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	events, err := s.readEvents(ctx)
-	if err != nil {
-		return nil, err
-	}
 	last := make(map[string]time.Time)
-	for _, event := range events {
+	err := s.scanEvents(ctx, func(event Event) {
 		if event.Action == "login" && event.Status == "succeeded" && event.ActorID != "" && event.CreatedAt.After(last[event.ActorID]) {
 			last[event.ActorID] = event.CreatedAt
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return last, nil
 }
@@ -86,35 +83,41 @@ func (s *Store) Query(ctx context.Context, query Query) (Page, error) {
 	if err := query.Validate(); err != nil {
 		return result, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	events, err := s.readEvents(ctx)
-	if err != nil {
-		return result, err
-	}
 	keyword := strings.ToLower(strings.TrimSpace(query.Keyword))
 	actor := strings.TrimSpace(query.Actor)
 	start := (query.Page - 1) * query.PageSize
-	for _, event := range events {
+	// 只保留到目标页为止的最近匹配项，不按请求中的大页码预分配。
+	limit := start + query.PageSize
+	var recent []Event
+	err := s.scanEvents(ctx, func(event Event) {
 		if !query.visible(event) {
-			continue
+			return
 		}
 		if query.Slug != "" && event.Slug != query.Slug || query.Action != "" && event.Action != query.Action || query.Status != "" && event.Status != query.Status {
-			continue
+			return
 		}
 		if !query.From.IsZero() && event.CreatedAt.Before(query.From) || !query.To.IsZero() && !event.CreatedAt.Before(query.To) {
-			continue
+			return
 		}
 		if actor != "" && !strings.EqualFold(event.Actor, actor) {
-			continue
+			return
 		}
 		if keyword != "" && !strings.Contains(strings.ToLower(strings.Join([]string{event.Slug, event.FileName, event.Actor, event.ID, event.Message}, "\n")), keyword) {
-			continue
+			return
 		}
-		if result.Total >= start && len(result.Events) < query.PageSize {
-			result.Events = append(result.Events, event)
+		if len(recent) < limit {
+			recent = append(recent, event)
+		} else {
+			recent[result.Total%limit] = event
 		}
 		result.Total++
+	})
+	if err != nil {
+		return Page{}, err
+	}
+	// 写入顺序为旧到新，界面从最新记录开始翻页。
+	for i := result.Total - 1 - start; i >= 0 && len(result.Events) < query.PageSize; i-- {
+		result.Events = append(result.Events, recent[i%limit])
 	}
 	return result, nil
 }

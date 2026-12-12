@@ -65,7 +65,7 @@ type ServerInterface interface {
 	CreateProject(w http.ResponseWriter, r *http.Request)
 	// DeleteProject 删除项目
 	// (DELETE /api/projects/{slug})
-	DeleteProject(w http.ResponseWriter, r *http.Request, slug ProjectSlug)
+	DeleteProject(w http.ResponseWriter, r *http.Request, slug ProjectSlug, params DeleteProjectParams)
 	// GetProject 获取项目详情
 	// (GET /api/projects/{slug})
 	GetProject(w http.ResponseWriter, r *http.Request, slug ProjectSlug)
@@ -406,32 +406,6 @@ func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateProject(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DeleteProject operation middleware
-func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "slug" -------------
-	var slug ProjectSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "slug", r.PathValue("slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteProject(w, r, slug)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"stacknest/server/internal/auth"
@@ -33,6 +34,93 @@ func resumableRequest(server *Server, method, path string, body []byte, owner st
 	w := httptest.NewRecorder()
 	server.http.Handler.ServeHTTP(w, r)
 	return w
+}
+
+// TestReusedSlug 原项目删除后，旧页面和进行中的首版上传都不能操作同名新项目。
+func TestReusedSlug(t *testing.T) {
+	s := newTestServer(t)
+	// 用同一账号和同一标识重建，两个项目都没有正式版可供比对。
+	create := func() project.Project {
+		t.Helper()
+		w := resumableRequest(s, "POST", "/api/projects", []byte(`{"name":"Guard","slug":"guard"}`), "alice", 0)
+		value, err := s.projects.Get(t.Context(), "guard")
+		if w.Code != 201 || err != nil {
+			t.Fatalf("create: %d %s %v", w.Code, w.Body.String(), err)
+		}
+		return value
+	}
+	original := create()
+	data := staticZip(t)
+	hash := sha256.Sum256(data)
+	input := resumable.Request{ID: uuid.NewString(), Kind: "update", Slug: "guard", Preview: true,
+		FileName: "site.zip", Size: int64(len(data)), SHA256: hex.EncodeToString(hash[:])}
+	body, _ := json.Marshal(input)
+	path := "/api/uploads/" + input.ID
+	for range 2 {
+		if w := resumableRequest(s, "POST", "/api/uploads", body, "alice", 0); w.Code != 201 {
+			t.Fatalf("start or retry: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if w := resumableRequest(s, "PATCH", path, data, "alice", 0); w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body.String())
+	}
+	if w := resumableRequest(s, "DELETE", "/api/projects/guard", nil, "alice", 0); w.Code != 204 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	replacement := create()
+	input.ID, input.ProjectID = uuid.NewString(), original.ID
+	body, _ = json.Marshal(input)
+	if w := resumableRequest(s, "POST", "/api/uploads", body, "alice", 0); w.Code != 409 {
+		t.Errorf("stale upload start: %d %s", w.Code, w.Body.String())
+	}
+	if w := resumableRequest(s, "POST", path+"/complete", nil, "alice", 0); w.Code != 404 && w.Code != 409 {
+		t.Errorf("stale completion: %d %s", w.Code, w.Body.String())
+	}
+	// 模拟保留旧项目更新时间的删除确认框。
+	remove := func(version string) int {
+		r := httptest.NewRequest("DELETE", "/api/projects/guard", nil)
+		r.Header.Set("If-Match", version)
+		r = r.WithContext(context.WithValue(r.Context(), authContextKey{}, auth.User{ID: "alice", Role: auth.RoleUser}))
+		w := httptest.NewRecorder()
+		s.http.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := remove(strconv.Quote(original.UpdatedAt.Format(time.RFC3339Nano))); code != 409 {
+		t.Errorf("stale delete: %d", code)
+	}
+	if code := remove("invalid"); code != 400 {
+		t.Errorf("malformed precondition: %d", code)
+	}
+	current, err := s.projects.Get(t.Context(), "guard")
+	if err != nil || current.ID != replacement.ID || current.Draft != nil {
+		t.Fatalf("replacement project changed: %v", err)
+	}
+	if code := remove(strconv.Quote(replacement.UpdatedAt.Format(time.RFC3339Nano))); code != 204 {
+		t.Errorf("current delete: %d", code)
+	}
+}
+
+// TestLegacyFirstUpload 不允许升级前缺少项目和版本标识的首传任务写入未知目标。
+func TestLegacyFirstUpload(t *testing.T) {
+	s := newTestServer(t)
+	w := resumableRequest(s, "POST", "/api/projects", []byte(`{"name":"Original","slug":"original"}`), "alice", 0)
+	if w.Code != 201 {
+		t.Fatal(w.Body.String())
+	}
+	data := staticZip(t)
+	hash := sha256.Sum256(data)
+	input := resumable.Request{ID: uuid.NewString(), Kind: "update", Slug: "original", Preview: true,
+		FileName: "site.zip", Size: int64(len(data)), SHA256: hex.EncodeToString(hash[:])}
+	if _, err := s.uploads.Create("alice", input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.uploads.Append(t.Context(), input.ID, "alice", 0, data); err != nil {
+		t.Fatal(err)
+	}
+	w = resumableRequest(s, "POST", "/api/uploads/"+input.ID+"/complete", nil, "alice", 0)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "放弃此次上传") {
+		t.Fatalf("unbound first upload: %d %s", w.Code, w.Body.String())
+	}
 }
 
 // TestResumableEscapedMetadata 验证合法说明的 JSON 编码不会超出创建请求和记录读取的上限。

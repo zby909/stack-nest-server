@@ -10,6 +10,33 @@ import (
 	"stacknest/server/internal/project"
 )
 
+// listOnlyStore 确保批量查询不会退回逐个读取项目。
+type listOnlyStore struct{ *testStore }
+
+// Get 用明确失败暴露额外的单项目查询。
+func (listOnlyStore) Get(context.Context, string) (project.Project, error) {
+	panic("project list issued a separate query for a single project")
+}
+
+// TestListUsage 验证列表只统计可见项目，单个目录丢失不影响其他统计。
+func TestListUsage(t *testing.T) {
+	_, store, deployer, root := setupProject(t)
+	service := project.NewService(listOnlyStore{store}, deployer)
+	owner := project.Actor{ID: "test-owner"}
+	store.values["private"] = project.Project{Slug: "private", OwnerID: "someone-else"}
+	list, err := service.List(t.Context(), owner)
+	if err != nil || len(list) != 1 || list[0].UsageErr != nil || list[0].Usage[project.CurrentID(list[0].Project)].Bytes != 13 {
+		t.Fatalf("unexpected listing: %+v %v", list, err)
+	}
+	if err := os.Remove(filepath.Join(root, "sites", "demo", "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	list, err = service.List(t.Context(), owner)
+	if err != nil || len(list) != 1 || !errors.Is(list[0].UsageErr, project.ErrUsageUnavailable) || len(list[0].Usage) != 0 {
+		t.Fatalf("missing files counted: %+v %v", list, err)
+	}
+}
+
 // TestFileUsageLifecycle 验证初次发布、更新、回退与暂停后的统计始终对应真实版本。
 func TestFileUsageLifecycle(t *testing.T) {
 	s, store, _, root := setupProject(t)

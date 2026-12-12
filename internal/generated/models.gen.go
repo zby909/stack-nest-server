@@ -624,7 +624,7 @@ type SystemStatus struct {
 type UploadRequest struct {
 	Description *string `json:"description,omitempty"`
 
-	// ExpectedId 更新必须携带页面当前部署编号
+	// ExpectedId 更新时传入当前正式版编号，首次上传预览时为空
 	ExpectedId *string `json:"expectedId,omitempty"`
 	FileName   string  `json:"fileName"`
 
@@ -638,6 +638,9 @@ type UploadRequest struct {
 
 	// Preview 为 true 时只创建待发布版，不改变正式站点；旧客户端默认直接发布
 	Preview *bool `json:"preview,omitempty"`
+
+	// ProjectId 更新时传入目标项目 ID，防止同名重建后误传
+	ProjectId *string `json:"projectId,omitempty"`
 
 	// ReplaceDraftId 仅限 update 且 preview=true；明确替换的旧草稿编号，缺省时禁止覆盖，不能填本次上传对应编号
 	ReplaceDraftId *string `json:"replaceDraftId,omitempty"`

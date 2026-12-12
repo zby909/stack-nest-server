@@ -118,6 +118,12 @@ type CreateProjectMultipartBody struct {
 	Slug *string `json:"slug,omitempty"`
 }
 
+// DeleteProjectParams defines parameters for DeleteProject.
+type DeleteProjectParams struct {
+	// IfMatch 页面所见的 updatedAt，必须带双引号。旧客户端可省略。
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
 // EditProjectParams defines parameters for EditProject.
 type EditProjectParams struct {
 	// IfMatch 项目响应 updatedAt，必须加双引号，例如 "2026-09-30T08:00:00.123456Z"

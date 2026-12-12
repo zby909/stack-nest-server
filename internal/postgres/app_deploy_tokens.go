@@ -16,7 +16,7 @@ var _ deploytoken.AppStore = (*Store)(nil)
 func tokenApp(ctx context.Context, tx *sql.Tx, id string, actor auth.User) (string, error) {
 	var owner string
 	err := tx.QueryRowContext(ctx, `SELECT a.owner_user_id FROM container_apps a JOIN auth_users u ON u.id=$2
-		WHERE a.id=$1 AND (a.owner_user_id=u.id OR u.role IN ('admin','superadmin')) FOR UPDATE OF a`, id, actor.ID).Scan(&owner)
+		WHERE a.id=$1 AND (a.owner_user_id=u.id OR u.role IN ('admin','superadmin')) FOR UPDATE OF a FOR SHARE OF u`, id, actor.ID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", containerapp.ErrNotFound
 	}

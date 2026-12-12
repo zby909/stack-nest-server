@@ -37,7 +37,7 @@ func (s *Server) ListProjects(w http.ResponseWriter, r *http.Request) {
 		Projects: make([]generated.Project, 0, len(values)),
 	}
 	for _, value := range values {
-		response.Projects = append(response.Projects, s.toProjectResponse(r, value))
+		response.Projects = append(response.Projects, s.summaryResponse(r, value))
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -104,8 +104,19 @@ func (s *Server) GetProject(w http.ResponseWriter, r *http.Request, slug generat
 	writeJSON(w, http.StatusOK, s.toProjectResponse(r, value))
 }
 
+const invalidProjectVersion = "If-Match 必须是带双引号的项目更新时间"
+
+// projectVersion 统一解析编辑、暂停及删除时提交的项目版本。
+func projectVersion(header string) (time.Time, bool) {
+	if len(header) < 2 || header[0] != '"' || header[len(header)-1] != '"' {
+		return time.Time{}, false
+	}
+	version, err := time.Parse(time.RFC3339Nano, header[1:len(header)-1])
+	return version, err == nil && !version.IsZero()
+}
+
 // DeleteProject 删除项目及对应发布文件，并保留独立操作日志。
-func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, slug generated.ProjectSlug) {
+func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, slug generated.ProjectSlug, params generated.DeleteProjectParams) {
 	event := newActivity(r, "delete")
 	event.Slug = slug
 	defer s.finishActivity(r, event)
@@ -120,7 +131,18 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, slug gene
 		return
 	}
 	event.ProjectOwnerID = value.OwnerID
-	if err := s.projects.DeleteAs(r.Context(), slug, project.Actor{ID: user.ID, IsAdmin: auth.IsAdmin(user.Role)}); err != nil {
+	expectedAt := value.UpdatedAt
+	if params.IfMatch != nil {
+		version, ok := projectVersion(*params.IfMatch)
+		if !ok {
+			event.Message = invalidProjectVersion
+			writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: event.Message})
+			return
+		}
+		expectedAt = version
+	}
+	actor := project.Actor{ID: user.ID, IsAdmin: auth.IsAdmin(user.Role), ProjectID: value.ID}
+	if err := s.projects.DeleteAs(r.Context(), slug, actor, &expectedAt); err != nil {
 		event.Message = s.writeProjectError(w, r, err)
 		return
 	}
@@ -184,9 +206,16 @@ func (s *Server) writeProjectError(w http.ResponseWriter, r *http.Request, err e
 
 // toProjectResponse 转换项目元数据与访问地址。
 func (s *Server) toProjectResponse(r *http.Request, value project.Project) generated.Project {
-	user := s.requestUser(r)
-	usage, err := s.projects.FileUsageAs(r.Context(), value, project.Actor{ID: user.ID, IsAdmin: auth.IsAdmin(user.Role)})
-	if err != nil && !errors.Is(err, context.Canceled) {
+	summary := project.Summary{Project: value}
+	if len(value.Deployments) > 0 || value.Draft != nil {
+		summary.Usage, summary.UsageErr = s.projects.FileUsageAs(r.Context(), value, s.deploymentActor(r))
+	}
+	return s.summaryResponse(r, summary)
+}
+
+// summaryResponse 复用与当前版本对应的统计结果，保留单个版本统计失败的提示。
+func (s *Server) summaryResponse(r *http.Request, value project.Summary) generated.Project {
+	if err := value.UsageErr; err != nil && !errors.Is(err, context.Canceled) {
 		slog.WarnContext(r.Context(), "project file usage unavailable", "request_id", requestID(r), "slug", value.Slug, "error", err)
 	}
 	var description *string
@@ -214,7 +243,7 @@ func (s *Server) toProjectResponse(r *http.Request, value project.Project) gener
 		}
 
 		var files *generated.PublishedFiles
-		if measured, ok := usage[item.ID]; ok {
+		if measured, ok := value.Usage[item.ID]; ok {
 			files = &generated.PublishedFiles{Bytes: measured.Bytes, Count: measured.Count}
 		}
 		previewURL := s.versionURL(r, item.ID)

@@ -156,7 +156,7 @@ func TestExportVersionsAndSnapshot(t *testing.T) {
 	if _, err := s.ExportAs(ctx, "demo", owner, first); !errors.Is(err, project.ErrVersionConflict) {
 		t.Fatalf("retired deployment exported: %v", err)
 	}
-	if err := s.DeleteAs(ctx, "demo", owner); err != nil {
+	if err := s.DeleteAs(ctx, "demo", owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := readExportIndex(t, current.Archive); got != "second" {

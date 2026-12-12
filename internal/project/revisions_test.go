@@ -76,7 +76,7 @@ func TestUpdateRollbackLifecycle(t *testing.T) {
 		current = result.Project
 		assertRevisionFiles(t, root, want.current, want.previous)
 	}
-	if err := s.DeleteAs(ctx, "demo", owner); err != nil {
+	if err := s.DeleteAs(ctx, "demo", owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertRevisionFiles(t, root, "", "")

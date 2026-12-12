@@ -279,15 +279,24 @@ func TestAppAutomationIntegration(t *testing.T) {
 	if w := deployRequest(s, "GET", appDeployPrefix+"app", plain, nil); w.Code != 401 {
 		t.Fatal("revoked token accepted", w.Code)
 	}
-	adminToken, _, _ := deploytoken.NewApp(app.ID, "Admin CI", 30)
-	if err = store.CreateAppDeployToken(ctx, adminToken, admin); err != nil {
+	change := auth.RoleChange{ActorID: admin.ID, SuperAdminEmail: admin.Email, TargetID: other.ID, Expected: auth.RoleUser, Role: auth.RoleAdmin}
+	delegated, err := store.ChangeUserRole(ctx, change)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("UPDATE auth_users SET role='user' WHERE id=$1", admin.ID); err != nil {
+	adminToken, _, _ := deploytoken.NewApp(app.ID, "Admin CI", 30)
+	if err = store.CreateAppDeployToken(ctx, adminToken, delegated); err != nil {
+		t.Fatal(err)
+	}
+	change.Expected, change.Role = auth.RoleAdmin, auth.RoleUser
+	if _, err = store.ChangeUserRole(ctx, change); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.AuthenticateDeployToken(ctx, adminToken.Hash); !errors.Is(err, deploytoken.ErrInvalid) {
 		t.Fatal("demoted admin grant accepted", err)
+	}
+	if tokens, err := store.ListAppDeployTokens(ctx, app.ID, owner); err != nil || len(tokens) != 0 {
+		t.Fatalf("demoted admin grant still consumes quota: %d %v", len(tokens), err)
 	}
 	ownerToken, _, _ := deploytoken.NewApp(app.ID, "Owner CI", 30)
 	if err = store.CreateAppDeployToken(ctx, ownerToken, owner); err != nil {

@@ -44,6 +44,7 @@ type Request struct {
 	Name           string `json:"name"`
 	Description    string `json:"description"`
 	Slug           string `json:"slug"`
+	ProjectID      string `json:"projectId,omitempty"`
 	ExpectedID     string `json:"expectedId"`
 	FileName       string `json:"fileName"`
 	Size           int64  `json:"size"`
@@ -103,14 +104,14 @@ func (s *Store) Validate(input Request) error {
 	}
 	switch input.Kind {
 	case "create":
-		if strings.TrimSpace(input.Name) == "" || len(input.Name) > 256 || len(input.Description) > 4096 || input.ExpectedID != "" {
+		if strings.TrimSpace(input.Name) == "" || len(input.Name) > 256 || len(input.Description) > 4096 || input.ExpectedID != "" || input.ProjectID != "" {
 			return ErrInvalid
 		}
 		if input.Slug != "" && !project.ValidSlug(input.Slug) {
 			return ErrInvalid
 		}
 	case "update":
-		if !project.ValidSlug(input.Slug) || (input.ExpectedID == "" && !input.Preview) || len(input.ExpectedID) > 100 || input.Name != "" || input.Description != "" {
+		if !project.ValidSlug(input.Slug) || len(input.ProjectID) > 100 || (input.ExpectedID == "" && !input.Preview) || len(input.ExpectedID) > 100 || input.Name != "" || input.Description != "" {
 			return ErrInvalid
 		}
 	default:

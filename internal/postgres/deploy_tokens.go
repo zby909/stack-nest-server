@@ -16,7 +16,7 @@ var _ deploytoken.Store = (*Store)(nil)
 func tokenProject(ctx context.Context, tx *sql.Tx, projectID string, actor auth.User) (string, error) {
 	var owner string
 	err := tx.QueryRowContext(ctx, `SELECT p.owner_user_id FROM projects p JOIN auth_users u ON u.id=$2
-		WHERE p.id=$1 AND (p.owner_user_id=u.id OR u.role IN ('admin','superadmin')) FOR UPDATE OF p`, projectID, actor.ID).Scan(&owner)
+		WHERE p.id=$1 AND (p.owner_user_id=u.id OR u.role IN ('admin','superadmin')) FOR UPDATE OF p FOR SHARE OF u`, projectID, actor.ID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", project.ErrNotFound
 	}

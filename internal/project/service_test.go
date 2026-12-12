@@ -204,7 +204,7 @@ func TestDeleteFailureRestoresSite(t *testing.T) {
 				store.beforeDelete = cancel
 				cause = context.Canceled
 			}
-			if err := service.DeleteAs(ctx, "demo", project.Actor{IsAdmin: true}); !errors.Is(err, cause) {
+			if err := service.DeleteAs(ctx, "demo", project.Actor{IsAdmin: true}, nil); !errors.Is(err, cause) {
 				t.Fatalf("expected %v, got %v", cause, err)
 			}
 			value, err := store.Get(context.Background(), "demo")
@@ -225,7 +225,7 @@ func TestDeleteStageFailureKeepsProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "trash"), []byte("blocked"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}); err == nil {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil); err == nil {
 		t.Fatal("expected staging error")
 	}
 	if store.deleteCalls != 0 {
@@ -237,7 +237,7 @@ func TestDeleteStageFailureKeepsProject(t *testing.T) {
 // TestDeleteAllowsReusingSlug 验证成功删除后记录、文件与暂存均清理完毕。
 func TestDeleteAllowsReusingSlug(t *testing.T) {
 	service, store, _, root := setupProject(t)
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}); err != nil {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Get(context.Background(), "demo"); !errors.Is(err, project.ErrNotFound) {
@@ -264,7 +264,7 @@ func TestConcurrentDeletes(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			<-start
-			results <- service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true})
+			results <- service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil)
 		}()
 	}
 	close(start)
@@ -289,7 +289,7 @@ func TestConcurrentDeletes(t *testing.T) {
 // TestDeleteAsRequiresOwnership 验证越权删除不会触碰文件，归属转移并发时会恢复暂存文件。
 func TestDeleteAsRequiresOwnership(t *testing.T) {
 	service, store, _, root := setupProject(t)
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{ID: "other-user"}); !errors.Is(err, project.ErrNotFound) {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{ID: "other-user"}, nil); !errors.Is(err, project.ErrNotFound) {
 		t.Fatalf("cross-user delete returned %v", err)
 	}
 	if store.deleteCalls != 0 {
@@ -301,7 +301,7 @@ func TestDeleteAsRequiresOwnership(t *testing.T) {
 		value.OwnerID = "new-owner"
 		store.values["demo"] = value
 	}
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{ID: "test-owner"}); !errors.Is(err, project.ErrNotFound) {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{ID: "test-owner"}, nil); !errors.Is(err, project.ErrNotFound) {
 		t.Fatalf("delete after ownership transfer returned %v", err)
 	}
 	assertSiteContent(t, root)
@@ -313,7 +313,7 @@ func TestDeleteAsRequiresOwnership(t *testing.T) {
 // TestCreateFailureCleansFiles 验证新增项目写库失败仍会清理已发布文件。
 func TestCreateFailureCleansFiles(t *testing.T) {
 	service, store, _, root := setupProject(t)
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}); err != nil {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	store.createErr = errors.New("database unavailable")
@@ -343,7 +343,7 @@ func (cleanupFailureDeletion) Commit() error {
 func TestCleanupFailureRecoversOnRestart(t *testing.T) {
 	_, store, deployer, root := setupProject(t)
 	service := project.NewService(store, cleanupFailurePublisher{deployer})
-	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}); err != nil {
+	if err := service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "sites", "demo")); !errors.Is(err, os.ErrNotExist) {

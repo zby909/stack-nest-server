@@ -2,9 +2,6 @@ package httpserver
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
-	"time"
 
 	"stacknest/server/internal/auth"
 	"stacknest/server/internal/generated"
@@ -21,10 +18,9 @@ func (s *Server) SetProjectAccess(w http.ResponseWriter, r *http.Request, slug g
 		s.writeProjectError(w, r, err)
 		return
 	}
-	match, err := strconv.Unquote(params.IfMatch)
-	expectedAt, parseErr := time.Parse(time.RFC3339Nano, match)
-	if err != nil || parseErr != nil || !strings.HasPrefix(params.IfMatch, "\"") {
-		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "If-Match 必须是带双引号的项目更新时间"})
+	expectedAt, ok := projectVersion(params.IfMatch)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: invalidProjectVersion})
 		return
 	}
 	var body struct {

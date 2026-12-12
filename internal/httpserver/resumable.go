@@ -56,7 +56,8 @@ func (s *Server) CreateUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 403, generated.ErrorResponse{Error: "部署 Token 只能为绑定的项目上传预览"})
 		return
 	}
-	if _, err := s.uploads.Get(input.ID, s.uploadOwner(r)); errors.Is(err, resumable.ErrNotFound) {
+	existing, err := s.uploads.Get(input.ID, s.uploadOwner(r))
+	if errors.Is(err, resumable.ErrNotFound) {
 		target := input.Slug
 		if target == "" {
 			target = project.Slugify(input.Name)
@@ -72,7 +73,12 @@ func (s *Server) CreateUpload(w http.ResponseWriter, r *http.Request) {
 			if err == nil && !canManageProject(user, value) {
 				err = project.ErrNotFound
 			}
+			if err == nil && input.ProjectID != "" && input.ProjectID != value.ID {
+				err = project.ErrVersionConflict
+			}
 			if err == nil {
+				// 即使旧客户端未传项目 ID，也把这次上传绑定到当前项目。
+				input.ProjectID = value.ID
 				err = project.CheckDraftTarget(value, input.ExpectedID, input.ReplaceDraftID)
 			}
 		} else {
@@ -86,6 +92,11 @@ func (s *Server) CreateUpload(w http.ResponseWriter, r *http.Request) {
 			s.writeProjectError(w, r, err)
 			return
 		}
+	} else if err != nil {
+		s.writeUploadError(w, r, err)
+		return
+	} else if input.ProjectID == "" {
+		input.ProjectID = existing.Request.ProjectID
 	}
 	ticket, err := s.uploads.Create(s.uploadOwner(r), input)
 	if err != nil {
@@ -170,6 +181,12 @@ func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id strin
 		s.writeUploadResult(w, r, ticket)
 		return
 	}
+	actor := s.deploymentActor(r)
+	// 旧版未绑定项目、正式版或草稿的首版上传，无法确认原项目是否仍然存在。
+	if input := ticket.Request; input.Kind == "update" && actor.ProjectID == "" && input.ProjectID == "" && input.ExpectedID == "" && input.ReplaceDraftID == "" {
+		writeJSON(w, 409, generated.ErrorResponse{Error: "无法确认旧上传所属项目，请放弃此次上传后重新选择文件"})
+		return
+	}
 	if !s.uploadMu.TryLock() {
 		w.Header().Set("Retry-After", "5")
 		writeJSON(w, 429, generated.ErrorResponse{Error: "另一个发布正在处理中，请稍后确认结果"})
@@ -193,7 +210,10 @@ func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id strin
 		var result project.CreatedProject
 		var err error
 		if input.Kind == "update" {
-			result, err = s.projects.UpdateAs(ctx, ticket.TargetSlug, s.deploymentActor(r), project.UpdateInput{ReplaceDraftID: input.ReplaceDraftID, Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, ExpectedID: input.ExpectedID, FileName: input.FileName, Source: source})
+			if actor.ProjectID == "" {
+				actor.ProjectID = input.ProjectID
+			}
+			result, err = s.projects.UpdateAs(ctx, ticket.TargetSlug, actor, project.UpdateInput{ReplaceDraftID: input.ReplaceDraftID, Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, ExpectedID: input.ExpectedID, FileName: input.FileName, Source: source})
 		} else {
 			result, err = s.projects.Create(ctx, project.CreateInput{Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, OwnerID: user.ID, OwnerEmail: user.Email, Name: input.Name, Description: input.Description, Slug: ticket.TargetSlug, FileName: input.FileName, Source: source})
 		}

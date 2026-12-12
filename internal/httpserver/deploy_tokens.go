@@ -49,11 +49,16 @@ func (s *Server) CreateDeployToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
+		ProjectID     string `json:"projectId"`
 		Name          string `json:"name"`
 		ExpiresInDays int    `json:"expiresInDays"`
 		CanPublish    bool   `json:"canPublish"`
 	}
 	if !readAuthJSON(w, r, &input) {
+		return
+	}
+	if input.ProjectID != "" && input.ProjectID != v.ID {
+		s.writeProjectError(w, r, project.ErrVersionConflict)
 		return
 	}
 	if input.ExpiresInDays == 0 {

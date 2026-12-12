@@ -79,7 +79,7 @@ func TestAmbiguousCommitRecovery(t *testing.T) {
 				if operation == "create" {
 					_, err = service.Create(context.Background(), projectInput(t))
 				} else {
-					err = service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true})
+					err = service.DeleteAs(context.Background(), "demo", project.Actor{IsAdmin: true}, nil)
 				}
 				if (err != nil) != scenario.uncertain {
 					t.Fatalf("unexpected operation result: %v", err)

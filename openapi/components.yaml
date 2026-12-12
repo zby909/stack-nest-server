@@ -198,7 +198,8 @@ components:
         name: {type: string, maxLength: 256}
         description: {type: string, maxLength: 4096}
         slug: {type: string, maxLength: 52}
-        expectedId: {type: string, description: 更新必须携带页面当前部署编号}
+        projectId: {type: string, maxLength: 100, description: 更新时传入目标项目 ID，防止同名重建后误传}
+        expectedId: {type: string, description: 更新时传入当前正式版编号，首次上传预览时为空}
         fileName: {type: string, maxLength: 255}
         size: {type: integer, format: int64, minimum: 1, maximum: 94371840}
         sha256: {type: string, pattern: '^[0-9a-f]{64}$'}

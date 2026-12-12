@@ -101,39 +101,40 @@ func (s *Store) List() ([]Event, error) {
 	return result.Events, err
 }
 
-// readEvents 在调用方持锁时读取保留片段，筛选和分页交给 Query 统一处理。
-func (s *Store) readEvents(ctx context.Context) ([]Event, error) {
-	events := make([]Event, 0, 100)
+// scanEvents 按写入顺序逐条处理保留的记录，避免把三段日志全部装入内存。
+func (s *Store) scanEvents(ctx context.Context, visit func(Event)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, suffix := range []string{".2", ".1", ""} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		file, err := os.Open(s.path + suffix)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		scanner := bufio.NewScanner(file)
 		scanner.Buffer(make([]byte, 4096), 64<<10)
 		for scanner.Scan() {
 			if err := ctx.Err(); err != nil {
 				file.Close()
-				return nil, err
+				return err
 			}
 			var event Event
 			if json.Unmarshal(scanner.Bytes(), &event) == nil && event.ID != "" {
-				events = append(events, event)
+				visit(event)
 			}
 		}
 		scanErr := scanner.Err()
 		file.Close()
 		if scanErr != nil {
-			return nil, fmt.Errorf("read activity log: %w", scanErr)
+			return fmt.Errorf("read activity log: %w", scanErr)
 		}
 	}
-	for left, right := 0, len(events)-1; left < right; left, right = left+1, right-1 {
-		events[left], events[right] = events[right], events[left]
-	}
-	return events, nil
+	return nil
 }
 
 // rotate 只保留当前文件及两个历史片段。

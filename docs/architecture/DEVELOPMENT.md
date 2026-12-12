@@ -43,7 +43,7 @@ Go 读取进程环境变量，不自动加载配置文件或创建表。
 
 - API：`http://localhost:8080/api/health`
 - 契约：`http://localhost:8080/openapi.yaml`
-- 静态预览：界面返回的 `stack-nest-{slug}.localhost:5173`
+- 静态站点使用 `stack-nest-{slug}.localhost:5173`，版本预览使用 `stack-nest--{UUID}.localhost:5173`。直接打开界面返回的链接即可。
 
 Docker 应用联调使用 [Compose 环境](../deployment/GETTING_STARTED.md)。停止开发库并保留数据：`docker compose -p stacknest-dev -f compose.dev.yaml down`。
 

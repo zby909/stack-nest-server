@@ -149,6 +149,7 @@ paths:
               additionalProperties: false
               properties:
                 name: { type: string, minLength: 1, maxLength: 60 }
+                projectId: { type: string, description: Reject creation if the slug now identifies another project }
                 expiresInDays: { type: integer, minimum: 1, maximum: 365, default: 30 }
                 canPublish: { type: boolean, default: false }
       responses:
@@ -162,7 +163,7 @@ paths:
                 properties:
                   token: { $ref: '#/components/schemas/Token' }
                   secret: { type: string }
-        '409': { description: Ten stored Tokens reached; revoke unused ones first }
+        '409': { description: Project changed or ten stored Tokens reached }
   /api/projects/{slug}/deploy-tokens/{id}:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -227,6 +228,7 @@ components:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [update] }
         slug: { type: string }
+        projectId: { type: string, maxLength: 100, description: Optional project identity from status }
         expectedId: { type: string }
         replaceDraftId: { type: string, description: 'Exact old draft ID to replace, only for an explicitly requested update; cannot equal dep-{upload-id}' }
         preview: { type: boolean, enum: [true] }

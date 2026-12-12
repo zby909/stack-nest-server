@@ -70,8 +70,11 @@ func checkEmptyProjectDeployment(t *testing.T, s *Server, call func(string, stri
 	if w := call("POST", projectPath+"/deploy-tokens", `{"name":"AI"}`, other); w.Code != 404 {
 		t.Fatalf("another member could create a token: %d", w.Code)
 	}
+	if w := call("POST", projectPath+"/deploy-tokens", `{"name":"AI","projectId":"old-project"}`, owner); w.Code != 409 {
+		t.Fatalf("stale project issued a token: %d", w.Code)
+	}
 	var token struct{ Secret string }
-	w = call("POST", projectPath+"/deploy-tokens", `{"name":"AI"}`, owner)
+	w = call("POST", projectPath+"/deploy-tokens", `{"name":"AI","projectId":"`+created.Id+`"}`, owner)
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &token) != nil || token.Secret == "" {
 		t.Fatalf("preview token: %d", w.Code)
 	}

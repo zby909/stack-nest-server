@@ -664,9 +664,16 @@ paths:
       tags: [Projects]
       summary: 删除项目
       operationId: deleteProject
+      parameters:
+        - name: If-Match
+          in: header
+          schema: {type: string}
+          description: 页面所见的 updatedAt，必须带双引号。旧客户端可省略。
       responses:
         '204':
           description: 删除成功
+        '400': {description: 无效的 If-Match}
+        '409': {description: 项目已变化，请刷新后重新确认}
         '404':
           description: 项目不存在
           content:
