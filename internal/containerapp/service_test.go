@@ -90,6 +90,11 @@ type testStore struct {
 	message   string
 }
 
+// AppImageHistory 默认没有可回收的历史镜像。
+func (s *testStore) AppImageHistory(context.Context) (map[string][]Deployment, error) {
+	return nil, nil
+}
+
 // AppDeployments 提供空历史，数据库事务由集成测试验证。
 func (s *testStore) AppDeployments(context.Context, string) ([]Deployment, error) {
 	return []Deployment{}, nil

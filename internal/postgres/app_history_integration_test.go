@@ -60,6 +60,9 @@ func TestAppHistoryIntegration(t *testing.T) {
 			message = "startup failed [已隐藏]"
 		}
 		result := containerapp.Result{State: "running", ImageID: "sha256:fixture"}
+		if i == 0 || i == 10 {
+			result.ImageID = fmt.Sprintf("sha256:fixture-%d", i)
+		}
 		if err = s.CompleteApp(ctx, a, result, message); err != nil {
 			t.Fatal(err)
 		}
@@ -100,6 +103,13 @@ func TestAppHistoryIntegration(t *testing.T) {
 	}
 	if items[0].FinishedAt.After(time.Now().Add(time.Minute)) {
 		t.Fatal("invalid completion time")
+	}
+	history, err := s.AppImageHistory(ctx)
+	if err != nil || len(history[id]) != 2 || history[id][0].Image != "example/app:v11" || history[id][1].ImageID != "sha256:fixture-0" {
+		t.Fatal("previous successful image lost or failed image retained", history[id], err)
+	}
+	if size, err := s.DatabaseSize(ctx); err != nil || size <= 0 {
+		t.Fatal("database measurement", size, err)
 	}
 	a.Action = "delete"
 	if err = s.CompleteApp(ctx, a, containerapp.Result{}, ""); err != nil {

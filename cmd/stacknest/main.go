@@ -162,6 +162,7 @@ func run() error {
 		MaxUploadSize:      cfg.MaxUploadSize,
 		Storage:            guard,
 		CheckDatabase:      store.Ping,
+		DatabaseSize:       store.DatabaseSize,
 		Inspect:            inspect,
 		Activity:           activityLog,
 	}, projects, authService)

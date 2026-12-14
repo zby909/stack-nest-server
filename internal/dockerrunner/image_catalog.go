@@ -116,6 +116,10 @@ func (r *Runner) imageInventory(ctx context.Context, refs []string) (containerap
 		protected[value.ImageID] = true
 	}
 	for _, ref := range refs {
+		if containerapp.ValidImageID(ref) {
+			protected[ref] = true
+			continue
+		}
 		var info imageInfo
 		err := r.engine.call(ctx, "GET", "/images/"+url.PathEscape(ref)+"/json", nil, &info)
 		if errors.Is(err, errMissing) {
@@ -136,7 +140,7 @@ func (r *Runner) imageInventory(ctx context.Context, refs []string) (containerap
 		item := containerapp.ImageUsage{ID: value.ID, Tags: tags, SizeBytes: value.Size, Managed: managed}
 		switch {
 		case protected[value.ID] || value.Containers > 0:
-			item.Reason = "应用或容器正在引用"
+			item.Reason = "应用、容器或保留版本正在引用"
 		case !managed:
 			item.Reason = "无本实例新增拉取记录"
 		case len(value.RepoTags) > 1 || len(value.RepoDigests) > 1:
@@ -190,7 +194,7 @@ func (r *Runner) manageImages(w http.ResponseWriter, req *http.Request) {
 		if item.ID != input.ID {
 			continue
 		}
-		if !item.Removable {
+		if !item.Removable || input.ExpectedReference != "" && !r.matchesPull(item, input.ExpectedReference) {
 			respond(w, 409, map[string]string{"error": containerapp.ErrImageProtected.Error()})
 			return
 		}
@@ -205,4 +209,13 @@ func (r *Runner) manageImages(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	respond(w, 404, map[string]string{"error": containerapp.ErrNotFound.Error()})
+}
+
+// matchesPull 自动回收只接受本实例拉取的原始引用，不接管被重新打标签的镜像。
+func (r *Runner) matchesPull(item containerapp.ImageUsage, expected string) bool {
+	record, ok := r.catalogEntry(item.ID)
+	if !ok || record.Reference != expected || record.RecordedAt.IsZero() {
+		return false
+	}
+	return len(item.Tags) == 0 || len(item.Tags) == 1 && strings.TrimPrefix(item.Tags[0], "docker.io/") == strings.TrimPrefix(expected, "docker.io/")
 }

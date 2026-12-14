@@ -18,6 +18,41 @@ paths:
               schema: { $ref: "#/components/schemas/BuildInfo" }
         "401": { description: 未登录 }
         "403": { description: 需要管理员权限 }
+  /api/system/storage:
+    get:
+      operationId: GetStorageBreakdown
+      summary: 超管手动查看分类用量，缺失字段表示该来源不可用
+      description: 只返回统计值，禁止缓存。来源可能跨磁盘，不能相加推算磁盘总用量。
+      responses:
+        "200":
+          description: 本次可用的各项统计
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checkedAt]
+                properties:
+                  checkedAt: { type: string, format: date-time }
+                  databaseBytes: { type: integer, format: int64, minimum: 0 }
+                  uploadBytes: { type: integer, format: int64, minimum: 0 }
+                  backups: { $ref: "#/components/schemas/SpaceUsage" }
+                  images:
+                    allOf:
+                      - { $ref: "#/components/schemas/SpaceUsage" }
+                      - type: object
+                        required: [removable]
+                        properties:
+                          removable: { type: integer, minimum: 0 }
+                  sites:
+                    allOf:
+                      - { $ref: "#/components/schemas/SpaceUsage" }
+                      - type: object
+                        required: [versions]
+                        properties:
+                          versions: { type: integer, minimum: 0 }
+        "401": { description: 未登录 }
+        "403": { description: 需要超管权限 }
+        "409": { description: 已有分析正在运行 }
   /api/system/diagnostics:
     post:
       operationId: RunDiagnostics
@@ -40,6 +75,12 @@ components:
       { type: apiKey, in: cookie, name: __Host-stacknest_session }
     SessionCookie: { type: apiKey, in: cookie, name: stacknest_session }
   schemas:
+    SpaceUsage:
+      type: object
+      required: [bytes, count]
+      properties:
+        bytes: { type: integer, format: int64, minimum: 0 }
+        count: { type: integer, minimum: 0 }
     BuildInfo:
       type: object
       required: [version, revision]

@@ -163,6 +163,7 @@ type Store interface {
 	AppLimits(context.Context) (LimitsView, error)
 	UpdateAppLimits(context.Context, LimitsUpdate) (LimitsView, error)
 	AppDeployments(context.Context, string) ([]Deployment, error)
+	AppImageHistory(context.Context) (map[string][]Deployment, error)
 	Apps(context.Context, Actor) ([]App, error)
 	App(context.Context, string, Actor) (App, error)
 	AppRoute(context.Context, string) (Route, error)

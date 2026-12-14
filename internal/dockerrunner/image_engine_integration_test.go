@@ -57,9 +57,13 @@ func TestImageCleanupEngineIntegration(t *testing.T) {
 		r.manageImages(w, req)
 		return w
 	}
-	input := containerapp.ImageRequest{ID: info.ID, Protected: []string{tag}}
+	input := containerapp.ImageRequest{ID: info.ID, Protected: []string{tag}, ExpectedReference: tag}
 	if w := call("/images/delete", input); w.Code != 409 {
 		t.Fatal("app reference not protected", w.Code, w.Body.String())
+	}
+	input.Protected = []string{info.ID}
+	if w := call("/images/delete", input); w.Code != 409 {
+		t.Fatal("retained version not protected", w.Code, w.Body.String())
 	}
 	input.Protected = []string{}
 	var created struct {

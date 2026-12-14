@@ -237,17 +237,23 @@ func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	lastReconcile := time.Time{}
+	completed := make(map[string]int64)
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		a, err := s.store.ClaimApp(ctx)
 		if err == nil {
-			s.execute(ctx, a)
+			if s.execute(ctx, a) {
+				completed[a.ID] = a.Generation
+			}
 			continue
 		}
 		if !errors.Is(err, ErrNotFound) {
 			slog.Error("claim app operation", "error", err)
+		} else if len(completed) > 0 {
+			s.retireImages(ctx, completed)
+			clear(completed)
 		}
 		if time.Since(lastReconcile) > time.Minute {
 			s.reconcile(ctx)
@@ -261,8 +267,8 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// execute 在取消时保留未完成任务，下次启动重试；不记录敏感 spec。
-func (s *Service) execute(ctx context.Context, a App) {
+// execute 仅在部署成功且结果已落库时允许后续回收镜像。
+func (s *Service) execute(ctx context.Context, a App) bool {
 	started := time.Now()
 	spec, err := open(s.secret, a.ID, a.Sealed)
 	result := Result{ContainerID: a.ContainerID, ImageID: a.ImageID, State: "unknown"}
@@ -281,7 +287,7 @@ func (s *Service) execute(ctx context.Context, a App) {
 		}
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	message := ""
 	if err != nil {
@@ -310,7 +316,7 @@ func (s *Service) execute(ctx context.Context, a App) {
 		}
 		slog.Error("complete app operation", "id", a.ID, "error", saveErr)
 		if !waitWorkerRetry(ctx) {
-			return
+			return false
 		}
 	}
 	event := activity.Event{ID: uuid.NewString(), CreatedAt: started.UTC(), Action: "app-" + a.Action, Actor: a.ActorEmail, ActorID: a.ActorID, ProjectOwnerID: a.OwnerID, Slug: a.Slug, Status: "succeeded", Message: "应用操作已完成", DurationMS: time.Since(started).Milliseconds()}
@@ -322,6 +328,7 @@ func (s *Service) execute(ctx context.Context, a App) {
 			slog.Error("append app activity", "error", logErr)
 		}
 	}
+	return a.Action == "deploy" && err == nil && result.State == "running" && ValidImageID(result.ImageID)
 }
 
 // waitWorkerRetry 等待短暂数据库故障恢复，并在关闭时立即退出，避免失败忙循环。

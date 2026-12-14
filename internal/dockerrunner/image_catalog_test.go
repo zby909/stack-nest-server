@@ -77,6 +77,13 @@ func TestImageCleanupGuards(t *testing.T) {
 		t.Fatal(response.Code, deletes.Load())
 	}
 	protected.Store(false)
+	mismatch := strings.Replace(body, `"protected"`, `"expectedReference":"test/image:changed","protected"`, 1)
+	response = httptest.NewRecorder()
+	r.manageImages(response, httptest.NewRequest("POST", "/images/delete", strings.NewReader(mismatch)))
+	if response.Code != 409 || deletes.Load() != 0 || r.matchesPull(containerapp.ImageUsage{ID: ids[0], Tags: []string{"someone/else:latest"}}, "test/image:v1") {
+		t.Fatal("automatic cleanup accepted a changed reference")
+	}
+	body = strings.Replace(body, `"protected"`, `"expectedReference":"test/image:v1","protected"`, 1)
 	r.mu.Lock()
 	response = httptest.NewRecorder()
 	r.manageImages(response, httptest.NewRequest("POST", "/images/delete", strings.NewReader(body)))

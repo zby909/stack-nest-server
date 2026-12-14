@@ -39,6 +39,7 @@ type Config struct {
 	Storage             *storage.Guard
 	Inspect             func(context.Context) doctor.Report
 	CheckDatabase       func(context.Context) error
+	DatabaseSize        func(context.Context) (int64, error)
 	ReadSystem          func(context.Context) (systeminfo.Usage, error)
 	Activity            *activity.Store
 	DisableAuthForTests bool
@@ -75,6 +76,7 @@ type Server struct {
 	uploadMu     sync.Mutex
 	exportMu     sync.Mutex
 	diagnosticMu sync.Mutex
+	storageMu    sync.Mutex
 }
 
 var _ generated.ServerInterface = (*Server)(nil)
@@ -102,6 +104,7 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 	generated.HandlerFromMux(server, mux)
 	mux.HandleFunc("GET /api/version", server.GetVersion)
 	mux.HandleFunc("POST /api/system/diagnostics", server.RunDiagnostics)
+	mux.HandleFunc("GET /api/system/storage", server.GetStorageBreakdown)
 	mux.HandleFunc("PUT /api/users/{id}/role", server.ChangeUserRole)
 	mux.HandleFunc("GET /api/apps/images", server.GetAppImages)
 	mux.HandleFunc("DELETE /api/apps/images/{imageId}", server.DeleteAppImage)

@@ -136,6 +136,48 @@ class UpgradeTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "diagnostics failed: docker"):
                     upgrade.check_health([], "v1.0.0-rc.17")
 
+    # test_retention_only_removes_recorded_older_images 只有本实例拉取、启用且无其他引用的更早镜像会被回收。
+    def test_retention_only_removes_recorded_older_images(self):
+        refs = [f"ghcr.io/test/stacknest-app@sha256:{i:064x}" for i in range(12)]
+        ids = [f"sha256:{i+100:064x}" for i in range(12)]
+        current = {"services": {name: {"image": refs[1]} for name in upgrade.COMPONENTS}}
+        target = {"app": refs[0]}
+        removed = []
+
+        # details 模拟被改标签、多摘要或已更换编号的镜像。
+        def details(ref):
+            i = refs.index(ref)
+            return (ids[11] if i == 6 else ids[i], ["local:v1"] if i == 4 else [],
+                    [ref, refs[11]] if i == 5 else [ref])
+
+        # fake 记录删除参数，模拟停止容器和被 Docker 拒绝的删除。
+        def fake(cmd, *args):
+            if cmd[1] == "ps":
+                return b"stopped" if cmd[-1] == "ancestor=" + ids[3] else b""
+            if cmd[1:3] == ["image", "rm"]:
+                self.assertEqual(cmd[3:-1], ["--no-prune"])
+                if cmd[-1] == ids[9]:
+                    raise RuntimeError("busy")
+                removed.append(cmd[-1])
+            if cmd[1:3] == ["image", "ls"]:
+                return ids[8].encode()
+            return b""
+
+        with patch.object(upgrade, "run", side_effect=fake), patch.object(upgrade, "image_details", side_effect=details):
+            folder = upgrade.upgrade_folder(self.root)
+            for i in (0, 1, 2, 3, 7, 8, 9):
+                upgrade.pull_release_image(self.root, "stacknest", "app", refs[i])
+            self.assertFalse((folder / f"pull-stacknest.{ids[8][7:]}.json").exists())
+            for i in (2, 3, 4, 5, 6, 9, 10):
+                project = "other" if i == 10 else "stacknest"
+                path = folder / f"pull-{project}.{ids[i][7:]}.json"
+                path.write_text(json.dumps({"ref": refs[i], "active": True}))
+            upgrade.retire_release_images(folder, "stacknest", current, target)
+            self.assertEqual(removed, [ids[2]])
+            for i in (0, 1, 7, 9):
+                data = json.loads((folder / f"pull-stacknest.{ids[i][7:]}.json").read_bytes())
+                self.assertEqual(data["active"], i != 7)
+
     # test_rollback_restores_every_file 验收失败后按原配置重启，连同备份与公网快照一并恢复。
     def test_rollback_restores_every_file(self):
         files = {self.root / name: (("old " + name + "\r\n").encode(), "new " + name)

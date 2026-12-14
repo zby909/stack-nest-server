@@ -48,6 +48,13 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	}, nil
 }
 
+// DatabaseSize 只统计本实例连接的数据库，不包含其他数据库和集群日志。
+func (s *Store) DatabaseSize(ctx context.Context) (int64, error) {
+	var bytes int64
+	err := s.db.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&bytes)
+	return bytes, err
+}
+
 // Close 关闭 Ent Client 和底层数据库连接池。
 func (s *Store) Close() error {
 	return s.client.Close()

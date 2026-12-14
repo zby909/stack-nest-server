@@ -52,6 +52,7 @@ func TestPlatformRoleBoundary(t *testing.T) {
 			allowed      bool
 		}{
 			{"GET", "/api/version", role != auth.RoleUser},
+			{"GET", "/api/system/storage", role == auth.RoleSuperAdmin},
 			{"POST", "/api/system/diagnostics", role == auth.RoleSuperAdmin},
 		} {
 			res := httptest.NewRecorder()
@@ -83,6 +84,7 @@ func TestPlatformRoleBoundary(t *testing.T) {
 	}{
 		{"GET", "/api/version", "http://localhost", false, 401},
 		{"POST", "/api/system/diagnostics", "http://localhost", false, 401},
+		{"GET", "/api/system/storage", "http://localhost", false, 401},
 		{"POST", "/api/system/diagnostics", "https://untrusted.example", true, 403},
 	} {
 		res := httptest.NewRecorder()

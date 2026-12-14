@@ -40,7 +40,7 @@ paths:
         '503': {description: 无法完成镜像引用检查}
   /api/apps/images/{imageId}:
     delete:
-      description: 仅超管、同源请求。只清理本实例新增拉取的镜像。重新检查应用当前及候选配置、停止容器、其他宿主容器和多重引用；与入队及运行器操作互斥。按内容 ID 非强制删除，并记录操作结果。
+      description: 仅超管、同源请求。只清理本实例新增拉取的镜像。重新检查当前及候选配置、每个应用最近两版成功镜像、全部容器及多重引用。与入队及运行器操作互斥，按内容 ID 非强制删除并记录结果。
       parameters:
         - name: imageId
           in: path

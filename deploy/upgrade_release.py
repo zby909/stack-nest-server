@@ -21,7 +21,7 @@ import tarfile
 import tempfile
 
 from migrate_host import backup_lock, checked_project, check_layout, digest
-from release_manifest import VERSION, validate
+from release_manifest import IMAGE, VERSION, validate
 from resolve_compose import backup_status_dir, write_private
 
 COMPONENTS = {"stacknest": "app", "runner": "app", "nginx": "web", "migrate": "migrate"}
@@ -369,6 +369,83 @@ def ensure_original_files(updates):
             raise ValueError("deployment files changed during preparation; retry with the current configuration")
 
 
+# upgrade_folder 私有升级记录和配置快照都只能由当前运维账号写入。
+def upgrade_folder(backup_root):
+    folder = backup_root / ".upgrades"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink() or (os.name == "posix" and (folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o077)):
+        raise ValueError("upgrade state directory must be private and owned by the operator")
+    return folder
+
+
+# image_details 仅读取本地内容编号和引用，不把镜像环境变量写入记录。
+def image_details(ref):
+    fmt = "{{.Id}} {{json .RepoTags}} {{json .RepoDigests}}"
+    raw = run(DOCKER + ["image", "inspect", "--format", fmt, ref], "inspect release image", 10)
+    ident, tags, digests = raw.decode().strip().split(" ")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", ident):
+        raise ValueError("invalid image ID")
+    return ident, json.loads(tags), json.loads(digests)
+
+
+# pull_release_image 预检与正式升级共用拉取记录，仅认领本次新增且摘要唯一的镜像。
+def pull_release_image(backup_root, project, component, ref):
+    try:
+        existing = run(DOCKER + ["image", "ls", "--all", "--quiet", "--no-trunc"], "list local images").decode().splitlines()
+    except (OSError, RuntimeError):
+        existing = None
+    run(DOCKER + ["pull", ref], f"pull {component}", 1200)
+    if existing is None:
+        return
+    try:
+        ident, tags, digests = image_details(ref)
+        if ident in existing or tags or digests != [ref]:
+            return
+        backup_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = upgrade_folder(backup_root)
+        path = folder / f"pull-{checked_project(project)}.{ident[7:]}.json"
+        write_private(path, json.dumps({"ref": ref, "active": False}))
+    except (OSError, ValueError, RuntimeError):
+        print("image_tracking=skipped", flush=True)
+
+
+# retire_release_images 只处理本项目曾成功启用的镜像。保留切换前后两版，失败不影响升级。
+def retire_release_images(folder, project, current, target):
+    previous = {current["services"][name]["image"] for name in COMPONENTS}
+    keep = previous | set(target.values())
+    repos = {ref.split("@")[0] for ref in target.values()}
+    if not all(re.fullmatch(IMAGE, ref) and ref.split("@")[0] in repos for ref in keep):
+        return
+    prefix = f"pull-{checked_project(project)}."
+    for path in folder.glob(prefix + "*.json"):
+        suffix = path.name[len(prefix):-5]
+        if not re.fullmatch(r"[0-9a-f]{64}", suffix):
+            continue
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024:
+                continue
+            record = json.loads(path.read_bytes())
+            ref = record.get("ref") if isinstance(record, dict) else None
+            if not isinstance(ref, str) or not re.fullmatch(IMAGE, ref) or ref.split("@")[0] not in repos:
+                continue
+            if ref in keep:
+                if record.get("active") is False:
+                    write_private(path, json.dumps({"ref": ref, "active": True}))
+                continue
+            if record.get("active") is not True:
+                continue
+            ident, tags, digests = image_details(ref)
+            if ident != "sha256:" + suffix or tags or digests != [ref]:
+                continue
+            if run(DOCKER + ["ps", "--all", "--quiet", "--filter", "ancestor=" + ident], "check image references", 10).strip():
+                continue
+            run(DOCKER + ["image", "rm", "--no-prune", ident], "retire release image", 30)
+            path.unlink()
+            print("retired_image=" + ident, flush=True)
+        except (OSError, ValueError, RuntimeError):
+            print("image_retirement=skipped", flush=True)
+
+
 # apply_release 保留配置快照，切换失败时恢复原镜像及入口。
 def apply_release(root, command, project, current, updates, old_version, manifest, backup_root, status, timer):
     with backup_lock(project) as lock, pause_timer(timer):
@@ -376,10 +453,7 @@ def apply_release(root, command, project, current, updates, old_version, manifes
         if read_config(command) != current:
             raise ValueError("Compose configuration changed during preparation")
         check_idle(command)
-        folder = backup_root / ".upgrades"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        if folder.is_symlink() or (os.name == "posix" and (folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o077)):
-            raise ValueError("upgrade state directory must be private and owned by the operator")
+        folder = upgrade_folder(backup_root)
         state_dir = Path(tempfile.mkdtemp(prefix=manifest["version"] + "-", dir=folder))
         print("upgrade_state=" + str(state_dir), flush=True)
         for index, (path, (content, _)) in enumerate(updates.items()):
@@ -416,6 +490,10 @@ def apply_release(root, command, project, current, updates, old_version, manifes
             print("rollback=verified", flush=True)
             raise
         print("upgrade_complete=" + manifest["version"], flush=True)
+        try:
+            retire_release_images(folder, project, current, manifest["images"])
+        except (OSError, ValueError, RuntimeError):
+            print("image_retirement=skipped", flush=True)
 
 
 # replace_config 保留实际部署文件的所有者和权限，避免 sudo 升级后普通用户无法读取。
@@ -504,7 +582,7 @@ def prepare(args, versions, results):
         for component, image in manifest["images"].items():
             local = subprocess.run(DOCKER + ["image", "inspect", image], capture_output=True, timeout=90)
             if local.returncode:
-                run(DOCKER + ["pull", image], f"pull {component}", 1200)
+                pull_release_image(backup_root, project, component, image)
     with preflight_step(results, "磁盘空间"):
         if shutil.disk_usage(ancestor).free < bytes_needed + reserve:
             raise ValueError("insufficient backup space after pulling images")

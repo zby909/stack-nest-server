@@ -400,6 +400,35 @@ func (s *Store) save(ticket Ticket) error {
 	return os.Rename(filepath.Join(dir, "state.tmp"), filepath.Join(dir, "state.json"))
 }
 
+// ArchiveBytes 只读统计上传临时文件，不触发过期清理，也不读取文件内容。
+func (s *Store) ArchiveBytes(ctx context.Context) (int64, error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if !entry.IsDir() || !validID(entry.Name()) {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(s.dir, entry.Name(), "archive"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return 0, ErrInvalid
+		}
+		total += info.Size()
+	}
+	return total, nil
+}
+
 // Cleanup 定期回收过期记录；只扫描本模块创建的 UUID 目录。
 func (s *Store) Cleanup() error {
 	s.mu.Lock()
