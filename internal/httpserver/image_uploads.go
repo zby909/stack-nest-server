@@ -1,12 +1,14 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"stacknest/server/internal/containerapp"
 	"stacknest/server/internal/deploytoken"
@@ -108,7 +110,7 @@ func (s *Server) imageUpload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// saveImageUpload 校验完整文件后复用应用入队事务，重复提交已完成会话只读取原应用。
+// saveImageUpload 将网页回执绑定到原应用和确切代次，避免旧请求认领后续部署。
 func (s *Server) saveImageUpload(r *http.Request, id, uploadID string, input containerapp.Input, generation int64) (containerapp.App, error) {
 	actor := s.appActor(r)
 	if actor.ID == "" || input.Image != "" || input.Registry != nil || input.Empty {
@@ -121,8 +123,15 @@ func (s *Server) saveImageUpload(r *http.Request, id, uploadID string, input con
 	if ticket.Request.ProjectID != id || ticket.Request.Slug != strings.TrimSpace(input.Slug) {
 		return containerapp.App{}, resumable.ErrConflict
 	}
+	if (id == "" && generation != 0) || (id != "" && generation < 1) {
+		return containerapp.App{}, resumable.ErrInvalid
+	}
+	// 完成请求已经提交。即使浏览器断线，也要在有界时间内写完部署回执。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	defer cancel()
+	want := strconv.FormatInt(generation+1, 10)
 	if ticket.ResultID == "" {
-		ticket, err = s.imageUploads.Publish(r.Context(), uploadID, actor.ID, func(t resumable.Ticket, reader io.Reader) (string, error) {
+		ticket, err = s.imageUploads.Publish(ctx, uploadID, actor.ID, func(t resumable.Ticket, reader io.Reader) (string, error) {
 			if t.Request != ticket.Request {
 				return "", resumable.ErrConflict
 			}
@@ -130,22 +139,42 @@ func (s *Server) saveImageUpload(r *http.Request, id, uploadID string, input con
 			if !ok {
 				return "", resumable.ErrInvalid
 			}
-			app, err := s.config.Apps.SaveArchive(r.Context(), id, actor, input, generation, t.Request.FileName, file)
-			return app.ID, err
+			app, err := s.config.Apps.SaveArchive(ctx, id, actor, input, generation, t.Request.FileName, file)
+			return app.ID + ":" + want, err
 		})
 		if err != nil {
 			return containerapp.App{}, err
 		}
 	}
-	if ticket.Request.ProjectID != id || ticket.Request.Slug != strings.TrimSpace(input.Slug) || !containerapp.ValidID(ticket.ResultID) || (id != "" && ticket.ResultID != id) {
+	resultID, committed, bound := strings.Cut(ticket.ResultID, ":")
+	// 旧版回执只保存应用 ID。仅首次创建可确定为第一代。
+	if !bound && id == "" {
+		committed = "1"
+	}
+	if ticket.Request.ProjectID != id || ticket.Request.Slug != strings.TrimSpace(input.Slug) || !containerapp.ValidID(resultID) || (id != "" && resultID != id) {
 		return containerapp.App{}, resumable.ErrConflict
 	}
-	return s.config.Apps.Get(r.Context(), ticket.ResultID, actor)
+	if committed != want {
+		return containerapp.App{}, containerapp.ErrConflict
+	}
+	app, err := s.config.Apps.Get(ctx, resultID, actor)
+	if err == nil && app.Generation != generation+1 {
+		return containerapp.App{}, containerapp.ErrConflict
+	}
+	return app, err
 }
 
-// uploadError 分开处理续传协议错误和应用部署错误。
-func uploadError(err error) bool {
-	return err != nil && (errors.Is(err, resumable.ErrNotFound) || errors.Is(err, resumable.ErrConflict) || errors.Is(err, resumable.ErrChecksum) || errors.Is(err, resumable.ErrPublishing) || errors.Is(err, resumable.ErrInvalid))
+// writeImageUploadError 仅处理传输错误，部署限制和版本冲突由应用接口解释。
+func (s *Server) writeImageUploadError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, resumable.ErrChecksum):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "镜像包校验失败，已清理损坏的临时包。请检查原文件后重新上传"})
+	case errors.Is(err, resumable.ErrNotFound), errors.Is(err, resumable.ErrConflict), errors.Is(err, resumable.ErrPublishing), errors.Is(err, resumable.ErrInvalid):
+		s.writeUploadError(w, r, err)
+	default:
+		return false
+	}
+	return true
 }
 
 // deployImageUpload 绑定 Token、应用和原始代次。完成后仅返回同一任务，绝不跟随其他部署。
@@ -162,6 +191,8 @@ func (s *Server) deployImageUpload(r *http.Request, g deploytoken.Grant, input c
 	if !match(ticket) {
 		return containerapp.App{}, resumable.ErrConflict
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
 	if ticket.ResultID == "" {
 		ticket, err = s.imageUploads.Publish(ctx, input.RequestID, owner, func(t resumable.Ticket, body io.Reader) (string, error) {
 			file, ok := body.(*os.File)

@@ -76,6 +76,18 @@ func TestAppWaitRejectsFailureAndOtherGeneration(t *testing.T) {
 	}
 }
 
+// TestAppWaitEmpty 在首次部署前提示用户上传镜像包，不把空应用当作未知状态。
+func TestAppWaitEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"appId":"fixture","slug":"demo","generation":1,"status":"empty"}`)
+	}))
+	defer server.Close()
+	c, _ := New(server.URL, "fixture-token")
+	if _, err := c.WaitApplication(context.Background(), "fixture", 1, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "--file") {
+		t.Fatalf("missing guidance for empty app: %v", err)
+	}
+}
+
 // TestAppNoWaitIsOnlyAReceipt 返回排队回执并明确不等同于健康上线，取消等待不取消后台任务。
 func TestAppNoWaitIsOnlyAReceipt(t *testing.T) {
 	gets, posts := 0, 0

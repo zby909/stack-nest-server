@@ -114,8 +114,7 @@ func (s *Server) saveApp(w http.ResponseWriter, r *http.Request, id string) {
 	var err error
 	if input.ImageUploadID != "" {
 		value, err = s.saveImageUpload(r, id, input.ImageUploadID, input.Input, input.Generation)
-		if uploadError(err) {
-			s.writeUploadError(w, r, err)
+		if s.writeImageUploadError(w, r, err) {
 			return
 		}
 	} else {

@@ -72,6 +72,10 @@ func (c *Client) submitApplication(ctx context.Context, appID, image, uploadID s
 	var result Application
 	err := c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
 	if err != nil {
+		var api *APIError
+		if uploadID != "" && errors.As(err, &api) && api.Status == 422 {
+			return Application{}, err
+		}
 		return result, fmt.Errorf("提交未确认；请先核对应用状态。request-id=%s expected-generation=%d：%w", requestID, expected, err)
 	}
 	if result.AppID != appID || result.Generation != expected+1 {
@@ -94,6 +98,8 @@ func (c *Client) WaitApplication(ctx context.Context, appID string, generation i
 		switch value.Status {
 		case "ready":
 			return value, nil
+		case "empty":
+			return value, errors.New("空应用尚未部署镜像，请先使用 app deploy --file 上传镜像包")
 		case "error", "stopped":
 			return value, fmt.Errorf("部署未成功（代次 %d）：%s；请在后台查看失败详情", generation, value.Error)
 		case "pending", "deploying":

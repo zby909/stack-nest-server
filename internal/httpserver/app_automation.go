@@ -150,8 +150,7 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		app, err = s.deployImageUpload(r, grant, input.ImageUpdate)
-		if uploadError(err) {
-			s.writeUploadError(w, r, err)
+		if s.writeImageUploadError(w, r, err) {
 			return
 		}
 	} else {

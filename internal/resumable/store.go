@@ -315,6 +315,16 @@ func (s *Store) Publish(ctx context.Context, id, owner string, publish func(Tick
 		return ticket, err
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != ticket.Request.SHA256 {
+		// 镜像 CLI 会按文件和基线复用编号。校验已失败的完整包没有可续传的有效偏移。
+		if s.images {
+			_ = file.Close()
+			s.mu.Lock()
+			err := os.RemoveAll(filepath.Join(s.dir, id))
+			s.mu.Unlock()
+			if err != nil {
+				return ticket, err
+			}
+		}
 		return ticket, ErrChecksum
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {

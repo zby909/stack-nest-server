@@ -21,12 +21,16 @@ import (
 
 type imageAppStore struct {
 	containerapp.Store
-	app    containerapp.App
-	writes int
+	app        containerapp.App
+	writes     int
+	afterWrite func()
 }
 
 // App 返回当前用户自己的应用。
-func (s *imageAppStore) App(_ context.Context, id string, actor containerapp.Actor) (containerapp.App, error) {
+func (s *imageAppStore) App(ctx context.Context, id string, actor containerapp.Actor) (containerapp.App, error) {
+	if err := ctx.Err(); err != nil {
+		return containerapp.App{}, err
+	}
 	if s.app.ID != id || s.app.OwnerID != actor.ID {
 		return containerapp.App{}, containerapp.ErrNotFound
 	}
@@ -40,6 +44,10 @@ func (s *imageAppStore) SaveApp(_ context.Context, a containerapp.App, _ contain
 	a.Action = "deploy"
 	s.app = a
 	s.writes++
+	if s.afterWrite != nil {
+		s.afterWrite()
+		s.afterWrite = nil
+	}
 	return nil
 }
 
@@ -65,6 +73,7 @@ func TestImageUploadHTTP(t *testing.T) {
 	s.imageUploads = resumable.NewImages(guard, containerapp.MaxImageBytes)
 	s.config.Apps = containerapp.New(db, imageAppRuntime{}, "test-only-image-upload-key-long-enough", guard, nil)
 	const base = "/api/app-image-uploads"
+	var disconnect bool
 	// call 发送真实管理端请求，检查响应码及正文。
 	call := func(method, path, body string, code int) string {
 		t.Helper()
@@ -77,6 +86,12 @@ func TestImageUploadHTTP(t *testing.T) {
 			req.Header.Set("Upload-Offset", "0")
 		}
 		w := httptest.NewRecorder()
+		if disconnect {
+			ctx, cancel := context.WithCancel(req.Context())
+			defer cancel()
+			req = req.WithContext(ctx)
+			db.afterWrite = cancel
+		}
 		s.http.Handler.ServeHTTP(w, req)
 		if w.Code != code {
 			t.Fatalf("%s %s got %d want %d %s", method, path, w.Code, code, w.Body)
@@ -135,6 +150,12 @@ func TestImageUploadHTTP(t *testing.T) {
 	input["imageUploadId"], input["generation"] = id, 1
 	call("POST", "/api/apps", encode(input), 409)
 	call("PUT", "/api/apps/"+db.app.ID, encode(input), 422)
+	// CLI 对同一文件与基线复用上传编号，校验失败后不能继续命中损坏的完整包。
+	var retry struct{ Offset int64 }
+	if err := json.Unmarshal([]byte(call("POST", base, encode(meta), 201)), &retry); err != nil || retry.Offset != 0 {
+		t.Fatalf("corrupt package left at offset %d: %v", retry.Offset, err)
+	}
+	call("PATCH", base+"/"+id, data, 200)
 	call("DELETE", base+"/"+id, "", 204)
 	id = uuid.NewString()
 	meta["id"], input["imageUploadId"] = id, id
@@ -146,5 +167,25 @@ func TestImageUploadHTTP(t *testing.T) {
 	call("PUT", "/api/apps/"+db.app.ID, encode(input), 202)
 	if db.writes != 2 {
 		t.Fatal("update not submitted exactly once")
+	}
+	appPath := "/api/apps/" + db.app.ID
+	call("PUT", appPath, encode(input), 202)
+	db.app.Generation++
+	call("PUT", appPath, encode(input), 409)
+	input["generation"] = db.app.Generation - 1
+	call("PUT", appPath, encode(input), 409)
+	if db.writes != 2 {
+		t.Fatal("stale receipt enqueued a deployment")
+	}
+	id = uuid.NewString()
+	meta["id"], input["imageUploadId"], input["generation"] = id, id, db.app.Generation
+	call("POST", base, encode(meta), 201)
+	call("PATCH", base+"/"+id, data, 200)
+	disconnect = true
+	call("PUT", appPath, encode(input), 202)
+	disconnect = false
+	call("PUT", appPath, encode(input), 202)
+	if db.writes != 3 {
+		t.Fatal("lost receipt after disconnect")
 	}
 }

@@ -18,6 +18,45 @@ type archiveRuntime struct {
 	op Operation
 }
 
+type offlineArchiveRuntime struct{ testRuntime }
+
+// Health 模拟运行器暂时离线。
+func (*offlineArchiveRuntime) Health(context.Context) error { return ErrUnavailable }
+
+// TestArchiveLifecycleWithoutContainer 首次未成功部署的包不能直接启动，空应用不依赖运行器即可删除。
+func TestArchiveLifecycleWithoutContainer(t *testing.T) {
+	ctx := context.Background()
+	id, secret := uuid.NewString(), "archive-test-secret"
+	spec := testSpec()
+	spec.Registry = nil
+	spec.Image = "upload://" + uuid.NewString() + "/first.tar"
+	sealed, err := seal(secret, id, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := Actor{ID: "owner"}
+	db := &testStore{value: App{ID: id, OwnerID: actor.ID, Slug: "demo", Generation: 2, Status: "error", Sealed: sealed}}
+	service := New(db, &testRuntime{}, secret, storage.New(t.TempDir()), nil)
+	for _, action := range []string{"start", "restart"} {
+		if _, err := service.Queue(ctx, id, actor, action, 2); !errors.Is(err, ErrInvalid) {
+			t.Errorf("unavailable image %s: %v", action, err)
+		}
+	}
+	offline := New(db, &offlineArchiveRuntime{}, secret, storage.New(t.TempDir()), nil)
+	if _, err := offline.Queue(ctx, id, actor, "delete", 2); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("nonempty deletion should still require a runner: %v", err)
+	}
+	spec.Image = ""
+	db.value.Sealed, err = seal(secret, id, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.value.Status = "empty"
+	if _, err := offline.Queue(ctx, id, actor, "delete", 2); err != nil {
+		t.Errorf("empty deletion should not require a runner: %v", err)
+	}
+}
+
 // Operate 模拟新包校验失败，未替换旧容器。
 func (r *archiveRuntime) Operate(_ context.Context, op Operation) (Result, error) {
 	r.op = op

@@ -198,10 +198,20 @@ func (s *Service) Queue(ctx context.Context, id string, actor Actor, action stri
 	default:
 		return App{}, invalid("应用操作无效")
 	}
-	if !ValidID(id) {
-		return App{}, ErrNotFound
+	current, err := s.Get(ctx, id, actor)
+	if err != nil {
+		return App{}, err
 	}
-	if err := s.runtime.Health(ctx); err != nil {
+	if generation != current.Generation || current.Status == "pending" || current.Status == "deploying" {
+		return App{}, ErrBusy
+	}
+	if current.Status == "empty" && action != "delete" {
+		return App{}, invalid("请先部署镜像")
+	}
+	if _, local := ArchiveID(current.Image); local && (action == "start" || action == "restart") && !ValidImageID(current.ImageID) {
+		return App{}, invalid("尚无可启动的镜像，请重新上传镜像包")
+	}
+	if current.Status != "empty" && s.runtime.Health(ctx) != nil {
 		return App{}, ErrUnavailable
 	}
 	a, err := s.store.QueueApp(ctx, id, actor, action, generation)
@@ -213,7 +223,7 @@ func (s *Service) Queue(ctx context.Context, id string, actor Actor, action stri
 
 // State 只检查已授权应用的容器状态，不泄漏 Docker 的完整 inspect。
 func (s *Service) State(ctx context.Context, a App) (Result, error) {
-	if a.Status == "empty" {
+	if a.Status == "empty" || (a.Action == "delete" && a.Image == "" && a.ContainerID == "") {
 		return Result{}, ErrNotFound
 	}
 	return s.runtime.State(ctx, a.ID, a.ContainerID)
