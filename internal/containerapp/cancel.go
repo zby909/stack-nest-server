@@ -40,7 +40,11 @@ func (s *Service) Cancel(ctx context.Context, id string, actor Actor, generation
 			slog.Error("append app cancellation", "id", id, "error", err)
 		}
 	}
-	return s.Get(ctx, id, actor)
+	current, err := s.Get(ctx, id, actor)
+	if err == nil && current.Generation == generation && current.Canceled {
+		s.releaseArchive(a.Image)
+	}
+	return current, err
 }
 
 // Cancel 通过独立请求取消指定代次，不关闭操作连接，以便接收准确结果。

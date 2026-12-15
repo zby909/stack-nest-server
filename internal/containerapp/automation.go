@@ -2,8 +2,11 @@ package containerapp
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 
+	"github.com/google/uuid"
 	"stacknest/server/internal/deploytoken"
 )
 
@@ -27,9 +30,26 @@ func imageRepository(image string) string {
 
 // DeployImage 沿用加密配置，只改变镜像；存储事务再校验凭据、归属与当前代次。
 func (s *Service) DeployImage(ctx context.Context, grant deploytoken.Grant, input ImageUpdate) (App, error) {
+	return s.deployImage(ctx, grant, input, nil)
+}
+
+// DeployArchive 只允许镜像包专用凭据更换绑定应用的镜像，不接受调用方指定的本地引用。
+func (s *Service) DeployArchive(ctx context.Context, grant deploytoken.Grant, input ImageUpdate, filename string, file *os.File) (App, error) {
+	if !grant.CanUploadImage || file == nil || input.Image != "" {
+		return App{}, deploytoken.ErrInvalid
+	}
+	input.Image = archivePrefix + uuid.NewString() + "/" + filename
+	if _, ok := ArchiveID(input.Image); !ok {
+		return App{}, ErrInvalid
+	}
+	return s.deployImage(ctx, grant, input, file)
+}
+
+// deployImage 复用同一个凭据复核、代次校验和入队事务。
+func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, input ImageUpdate, file *os.File) (App, error) {
 	s.imageMu.RLock()
 	defer s.imageMu.RUnlock()
-	if grant.AppID == "" || grant.ProjectID != "" {
+	if grant.AppID == "" || grant.ProjectID != "" || grant.CanUploadImage != (file != nil) {
 		return App{}, deploytoken.ErrInvalid
 	}
 	if !ValidID(input.RequestID) || input.ExpectedGeneration < 1 {
@@ -40,10 +60,13 @@ func (s *Service) DeployImage(ctx context.Context, grant deploytoken.Grant, inpu
 		return a, err
 	}
 	input.Image = strings.TrimSpace(input.Image)
-	if imageRepository(a.Image) != imageRepository(input.Image) {
+	if a.AcceptsArchive() != grant.CanUploadImage {
+		return a, invalid("镜像来源已变化，请使用当前来源对应的部署 Token")
+	}
+	if file == nil && imageRepository(a.Image) != imageRepository(input.Image) {
 		return a, invalid("自动部署只允许更新同一镜像仓库的版本；更换仓库请在后台修改")
 	}
-	if !strings.Contains(input.Image, "@") && strings.LastIndex(input.Image, ":") <= strings.LastIndex(input.Image, "/") {
+	if file == nil && !strings.Contains(input.Image, "@") && strings.LastIndex(input.Image, ":") <= strings.LastIndex(input.Image, "/") {
 		return a, invalid("请明确指定镜像标签或 SHA-256 摘要")
 	}
 	spec, err := open(s.secret, a.ID, a.Sealed)
@@ -64,8 +87,20 @@ func (s *Service) DeployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	if err != nil {
 		return a, err
 	}
+	if file != nil {
+		if a.Generation != input.ExpectedGeneration {
+			return a, ErrConflict
+		}
+		id, _ := ArchiveID(input.Image)
+		if err := s.stageArchive(id, file); err != nil {
+			return a, ErrUnavailable
+		}
+	}
 	generation, err := s.store.SaveAppImage(ctx, a, grant, input)
 	if err != nil {
+		if file != nil && (errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) || errors.Is(err, ErrNotFound) || errors.Is(err, deploytoken.ErrInvalid)) {
+			s.releaseArchive(input.Image)
+		}
 		return a, err
 	}
 	a, err = s.Get(ctx, grant.AppID, Actor{ID: grant.OwnerID})

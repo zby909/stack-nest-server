@@ -24,6 +24,7 @@ const help = `StackNest 项目自动部署
 Docker 应用（使用应用专属 Token）：
   stacknest-deploy app status
   stacknest-deploy app deploy --image ghcr.io/用户名/镜像@sha256:摘要
+  stacknest-deploy app deploy --file app.tar
   stacknest-deploy app wait --generation 任务代次
 
 配置：STACKNEST_URL=https://管理端域名

@@ -79,12 +79,12 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 			}
 			return err
 		}
-		if status == "pending" || status == "deploying" || generation != a.Generation {
+		if status == "pending" || status == "deploying" || generation != a.Generation || a.Status == "empty" && status != "empty" {
 			return containerapp.ErrBusy
 		}
 	}
 	// 更新期间保留旧版与候选版中较大的额度，失败恢复不会占用别人的预算。
-	if !create && a.MemoryMiB < oldMemory {
+	if !create && a.MemoryMiB < oldMemory && a.ActiveSealed != "" {
 		a.MemoryMiB = oldMemory
 	}
 	limits, err := transactionLimits(ctx, tx)
@@ -98,10 +98,14 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 	if create && count >= limits.MaxApps || memory-oldMemory+a.MemoryMiB > limits.TotalMemoryMiB {
 		return containerapp.ErrQuota
 	}
+	status, action := "pending", "deploy"
+	if a.Status == "empty" {
+		status, action = "empty", ""
+	}
 	if create {
-		_, err = tx.ExecContext(ctx, `INSERT INTO container_apps(id,owner_user_id,name,slug,sealed,memory_mib,actor_id,actor_email) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, a.ID, actor.ID, a.Name, a.Slug, a.Sealed, a.MemoryMiB, actor.ID, actor.Email)
+		_, err = tx.ExecContext(ctx, `INSERT INTO container_apps(id,owner_user_id,name,slug,sealed,memory_mib,actor_id,actor_email,status,action) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, a.ID, actor.ID, a.Name, a.Slug, a.Sealed, a.MemoryMiB, actor.ID, actor.Email, status, action)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE container_apps SET name=$2,sealed=$3,memory_mib=$4,generation=generation+1,action='deploy',status='pending',error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1`, a.ID, a.Name, a.Sealed, a.MemoryMiB, actor.ID, actor.Email)
+		_, err = tx.ExecContext(ctx, `UPDATE container_apps SET name=$2,sealed=$3,memory_mib=$4,generation=generation+1,action=$7,status=$8,error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1`, a.ID, a.Name, a.Sealed, a.MemoryMiB, actor.ID, actor.Email, action, status)
 	}
 	var conflict *pgconn.PgError
 	if errors.As(err, &conflict) && conflict.Code == "23505" {
@@ -109,6 +113,9 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 	}
 	if err != nil {
 		return err
+	}
+	if status == "empty" {
+		return tx.Commit()
 	}
 	if err = queueAppDeployment(ctx, tx, a.ID, a.Image, "web"); err != nil {
 		return err
@@ -118,7 +125,7 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 
 // QueueApp 在身份与版本未变化时提交生命周期操作。
 func (s *Store) QueueApp(ctx context.Context, id string, actor containerapp.Actor, action string, generation int64) (containerapp.App, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE container_apps SET generation=generation+1,action=$4,status='pending',error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1 AND ($2 OR owner_user_id=$3) AND generation=$7 AND status NOT IN ('pending','deploying')`, id, actor.Admin, actor.ID, action, actor.ID, actor.Email, generation)
+	result, err := s.db.ExecContext(ctx, `UPDATE container_apps SET generation=generation+1,action=$4,status='pending',error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1 AND ($2 OR owner_user_id=$3) AND generation=$7 AND status NOT IN ('pending','deploying') AND (status<>'empty' OR $4='delete')`, id, actor.Admin, actor.ID, action, actor.ID, actor.Email, generation)
 	if err != nil {
 		return containerapp.App{}, err
 	}

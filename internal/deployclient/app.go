@@ -17,16 +17,20 @@ const appAPIPrefix = "/api/app-deploy/v1/"
 
 // Application 是自动部署任务的安全摘要，不含运行环境和仓库凭据。
 type Application struct {
-	AppID      string `json:"appId"`
-	Slug       string `json:"slug"`
-	Name       string `json:"name"`
-	Image      string `json:"image"`
-	Generation int64  `json:"generation"`
-	Status     string `json:"status"`
-	Stage      string `json:"stage,omitempty"`
-	URL        string `json:"url"`
-	Error      string `json:"error,omitempty"`
-	Canceled   bool   `json:"canceled,omitempty"`
+	CanUploadImage bool   `json:"canUploadImage,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	DataPath       string `json:"dataPath,omitempty"`
+	HealthPath     string `json:"healthPath,omitempty"`
+	AppID          string `json:"appId"`
+	Slug           string `json:"slug"`
+	Name           string `json:"name"`
+	Image          string `json:"image"`
+	Generation     int64  `json:"generation"`
+	Status         string `json:"status"`
+	Stage          string `json:"stage,omitempty"`
+	URL            string `json:"url"`
+	Error          string `json:"error,omitempty"`
+	Canceled       bool   `json:"canceled,omitempty"`
 }
 
 // Application 查询唯一绑定的应用，可要求代次一致，防止跟随另一个部署任务。
@@ -55,13 +59,22 @@ func (c *Client) DeployApplication(ctx context.Context, image string, expected i
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
-	body, _ := json.Marshal(map[string]any{"image": image, "expectedGeneration": expected, "requestId": requestID})
+	return c.submitApplication(ctx, current.AppID, image, "", expected, requestID)
+}
+
+// submitApplication 两种镜像来源共用同一代次和回执检查。
+func (c *Client) submitApplication(ctx context.Context, appID, image, uploadID string, expected int64, requestID string) (Application, error) {
+	payload := map[string]any{"image": image, "expectedGeneration": expected, "requestId": requestID}
+	if uploadID != "" {
+		payload["imageUploadId"] = uploadID
+	}
+	body, _ := json.Marshal(payload)
 	var result Application
-	err = c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
+	err := c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
 	if err != nil {
 		return result, fmt.Errorf("提交未确认；请先核对应用状态。request-id=%s expected-generation=%d：%w", requestID, expected, err)
 	}
-	if result.AppID != current.AppID || result.Generation != expected+1 {
+	if result.AppID != appID || result.Generation != expected+1 {
 		return Application{}, errors.New("应用或任务代次与提交不符，请在后台核实")
 	}
 	return result, nil

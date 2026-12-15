@@ -82,6 +82,8 @@ HTTPS 会话使用 Secure、HttpOnly、SameSite 和主机限定 Cookie。应用�
 
 只有 Runner 挂载 Docker socket；API 通过私有 Unix socket 请求固定操作。Runner 只管理带本实例标签的资源，不接受任意宿主目录或命令。
 
+本地镜像包与静态站点分开续传。API 验证整包 SHA-256 后把文件交给队列，Runner 校验单镜像清单、平台、卷、层摘要和展开体积，使用自己的标签重建导入流。原始仓库标签不写入宿主 Docker。配置更新和重建按已部署的镜像 ID 复用。
+
 应用沿用镜像 USER，可以是容器内 root；禁止 privileged、host 网络、Docker socket 和任意宿主挂载，并设置 CPU、内存、PID 与日志限制。
 
 容器共享宿主内核，当前信任边界是个人和团队成员。Runner 持有 Docker 高权限，属于受信任组件。

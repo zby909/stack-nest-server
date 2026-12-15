@@ -1,6 +1,6 @@
 # Docker 应用
 
-仅在更新已有应用镜像、查询部署任务或配置其 CI 时读取。CLI 与后端需 `v1.0.0-rc.10+`；用 `app --help` 确认支持。
+先在平台建立应用。空应用也能签发 Token。用 `app --help` 确认 CLI 支持所需命令。
 
 ## 目标与授权
 
@@ -8,11 +8,25 @@
 
 用户明确要求部署指定镜像时可直接执行，不重复确认。仅要求查询、配置 Skill 或修改代码时不自动部署。Docker 没有预览命令；用户只要预览时，不把请求改成正式更新。
 
-镜像必须已构建并推送，使用明确标签或优先使用不可变 SHA-256 摘要。只允许更换**当前同一仓库地址的版本**；保留已有代理前缀。端口、环境变量、资源、健康路径、持久化目录和拉取凭据都沿用后台配置。更换仓库或创建应用需先在平台配置，不编造 CLI 子命令。
+## 本地构建和直接上传
+
+使用 v1.5.0+。确认 `app status` 的 `canUploadImage` 为 true，核对 `port / healthPath / dataPath` 和当前 `generation`。空应用显示 `empty`。仅使用用户授权的项目和构建上下文，检查 Dockerfile、.dockerignore 和运行端口。Token、密钥及导出包放在构建目录外，切勿作为构建参数或镜像内容。已有镜像包可跳过构建和导出。
+
+```bash
+docker build --platform linux/amd64 -t "$tag" .
+docker save -o "$archive" "$tag"
+"$cli" app deploy --url "$url" --token-file "$tokenFile" --file "$archive" --expected-generation "$generation"
+```
+
+只用单个 Linux amd64 镜像的 docker save .tar，归档和解压各限 2 GiB。不用 docker export，也无需推送仓库。上传中断用同一包、原 `--request-id` 和 `--expected-generation` 续传。校验失败或代次冲突时停止。缺少 Docker 或权限不匹配时说明阻碍，不擅自推送到公网。
+
+## 仓库镜像
+
+仓库 Token 只允许更换**当前同一仓库地址的版本**，保留已有代理前缀，优先使用不可变 SHA-256 摘要。两种方式均沿用端口、环境变量、资源、健康路径和持久化目录。
 
 缺少新镜像地址时，只询问该项；不把当前镜像当成待部署的新版本。没有用户相应授权，不额外构建、推送镜像或修改项目 CI。
 
-## CLI
+## 仓库部署与通用查询
 
 下面是 Bash 示例；PowerShell 使用 `& $cli`。使用已有凭据环境变量时省略 `--token-file`。
 

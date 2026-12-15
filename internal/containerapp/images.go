@@ -87,7 +87,11 @@ func (s *Service) imageReferences(ctx context.Context, deleting bool, completed 
 			if err != nil {
 				return imagePlan{}, err
 			}
-			plan.refs = append(plan.refs, spec.Image)
+			if id, ok := ArchiveID(spec.Image); ok {
+				plan.refs = append(plan.refs, ArchiveTag(id))
+			} else if spec.Image != "" {
+				plan.refs = append(plan.refs, spec.Image)
+			}
 		}
 	}
 	slices.Sort(plan.refs)

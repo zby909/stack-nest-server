@@ -25,18 +25,19 @@ const MaxTokens = 10
 
 // Token 的公开字段不包含原始凭据、摘要或内部授权信息。
 type Token struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	CanPublish bool       `json:"canPublish"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
-	LastUsedAt *time.Time `json:"lastUsedAt"`
-	CreatedBy  string     `json:"createdBy"`
-	ProjectID  string     `json:"-"`
-	AppID      string     `json:"-"`
-	OwnerID    string     `json:"-"`
-	CreatorID  string     `json:"-"`
-	Hash       string     `json:"-"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	CanPublish     bool       `json:"canPublish"`
+	CanUploadImage bool       `json:"canUploadImage,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+	LastUsedAt     *time.Time `json:"lastUsedAt"`
+	CreatedBy      string     `json:"createdBy"`
+	ProjectID      string     `json:"-"`
+	AppID          string     `json:"-"`
+	OwnerID        string     `json:"-"`
+	CreatorID      string     `json:"-"`
+	Hash           string     `json:"-"`
 }
 
 // Grant 来自数据库当前状态；不缓存被删除用户或已转移项目的权限。

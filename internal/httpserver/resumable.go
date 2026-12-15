@@ -118,7 +118,12 @@ func (s *Server) GetUpload(w http.ResponseWriter, r *http.Request, id string) {
 
 // AppendUpload 有界接收一个分片，完整收到后才推进进度，限制并发缓冲区占用。
 func (s *Server) AppendUpload(w http.ResponseWriter, r *http.Request, id string, params generated.AppendUploadParams) {
-	if _, err := s.uploads.Get(id, s.uploadOwner(r)); err != nil {
+	s.appendChunk(w, r, s.uploads, id, s.uploadOwner(r), params.UploadOffset)
+}
+
+// appendChunk 共用接收锁、超时和偏移检查，文件类型和存储预算由各自会话控制。
+func (s *Server) appendChunk(w http.ResponseWriter, r *http.Request, uploads *resumable.Store, id, owner string, offset int64) {
+	if _, err := uploads.Get(id, owner); err != nil {
 		s.writeUploadError(w, r, err)
 		return
 	}
@@ -152,7 +157,7 @@ func (s *Server) AppendUpload(w http.ResponseWriter, r *http.Request, id string,
 		writeJSON(w, http.StatusRequestTimeout, generated.ErrorResponse{Error: "分片传输中断或超时，已确认的上传进度仍保留"})
 		return
 	}
-	ticket, err := s.uploads.Append(r.Context(), id, s.uploadOwner(r), params.UploadOffset, data)
+	ticket, err := uploads.Append(r.Context(), id, owner, offset, data)
 	if err != nil {
 		s.writeUploadError(w, r, err)
 		return

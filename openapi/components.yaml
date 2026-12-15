@@ -43,9 +43,11 @@ components:
       additionalProperties: false
       required: [name, image, port, memoryMiB, cpus]
       properties:
+        empty: {type: boolean, description: 创建空应用或修改空应用配置，image 传空字符串。预留配额，不入队。}
         name: {type: string, minLength: 1, maxLength: 100}
         slug: {type: string, maxLength: 32, description: 创建时必填；之后不可修改}
-        image: {type: string, maxLength: 256, description: Linux amd64 仓库镜像地址，可使用标签或摘要}
+        image: {type: string, maxLength: 256, description: Linux amd64 仓库镜像地址。新上传镜像包时传空字符串；沿用本应用已成功导入的镜像时原样回传 image。}
+        imageUploadId: {type: string, description: 已传完的镜像包会话编号。必须同时传 slug，不可指定镜像地址或仓库凭据。}
         port: {type: integer, minimum: 1, maximum: 65535}
         memoryMiB: {type: integer, minimum: 64, maximum: 1024}
         cpus: {type: number, minimum: 0.1, maximum: 1}
@@ -81,7 +83,7 @@ components:
         ownerEmail: {type: string}
         name: {type: string}
         slug: {type: string}
-        image: {type: string}
+        image: {type: string, description: 仓库地址或 upload://编号/原文件名。上传来源仅供当前应用回传。}
         port: {type: integer}
         memoryMiB: {type: integer}
         cpus: {type: number}
@@ -91,7 +93,7 @@ components:
         envKeys: {type: array, items: {type: string}}
         hasRegistry: {type: boolean}
         generation: {type: integer, format: int64}
-        status: {type: string, enum: [pending, deploying, ready, stopped, error]}
+        status: {type: string, enum: [empty, pending, deploying, ready, stopped, error]}
         action: {type: string}
         error: {type: string}
         canceled: {type: boolean, description: 最近一次部署由用户取消；可更新配置重新部署}
@@ -152,7 +154,7 @@ components:
       description: 当前代次的瞬时快照，刷新页面仍可查询；运行器重启后由持久化队列重试，历史快照不作为日志保存
       properties:
         generation: {type: integer, format: int64}
-        stage: {type: string, enum: [queued, preparing, pulling, verifying, creating, stopping, starting, healthchecking, cleaning, restoring, deleting, completed, failed, cancelling, cancelled]}
+        stage: {type: string, enum: [queued, preparing, pulling, verifying, importing, creating, stopping, starting, healthchecking, cleaning, restoring, deleting, completed, failed, cancelling, cancelled]}
         canCancel: {type: boolean, description: 仅本次部署在排队、准备、拉取和校验镜像期间可取消；容器切换后关闭}
         failedStage: {type: string}
         downloadedBytes: {type: integer, format: int64, minimum: 0}

@@ -71,7 +71,10 @@ func (s *Server) GetStorageBreakdown(w http.ResponseWriter, r *http.Request) {
 		report.Backups = &backupSpace{Bytes: status.RetainedBytes, Count: status.RetainedCount}
 	}
 	if size, err := s.uploads.ArchiveBytes(ctx); err == nil {
-		report.UploadBytes = &size
+		if images, err := s.imageUploads.ArchiveBytes(ctx); err == nil {
+			size += images
+			report.UploadBytes = &size
+		}
 	}
 	if s.config.DatabaseSize != nil {
 		if size, err := s.config.DatabaseSize(ctx); err == nil && size >= 0 {

@@ -87,6 +87,8 @@ sudo python3 /新版/server/deploy/upgrade_release.py \
 
 ### 手动升级
 
+从 v1.4.0 或更早版本升级到 v1.5.0 时按本节操作。该版本新增空应用状态和镜像包 Token 权限，已有 Token 保持原权限。
+
 包含数据库迁移、部署模板变化或使用源码构建时，按以下流程：
 
 1. 已启用备份定时器时先暂停，等待正在执行的备份结束。在**原配置、原镜像**下执行上面的备份步骤，并另外保存原 `.env`、配置快照及证书。
@@ -116,7 +118,7 @@ sudo python3 /新版/server/deploy/upgrade_release.py \
 
 - sites、previous、drafts：当前、上一正式版与待发布版。
 - pending、changes、trash：事务恢复依据，不手动清理；不是用户回收站。
-- uploads：续传临时数据，保留 24 小时，不随备份和迁移携带。
+- `uploads`、`image-uploads` 存放续传临时数据，保留 24 小时。`app-imports` 暂存待导入的镜像包。三者都不随备份和迁移携带，迁移前应等待部署结束。
 - 操作日志：每份约 1 MiB，保留当前和两份轮转。
 - 平台容器日志：10 MiB × 3；应用日志：5 MiB × 2。
 

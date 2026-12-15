@@ -1,27 +1,39 @@
 # 自动部署 Docker 应用
 
-在 CI 构建并推送镜像，再让 StackNest 更新已有应用。使用与平台配套的 CLI，默认等待部署及健康检查完成，失败返回非零退出码。
+可在本机构建后直接上传，也可以让 CI 推送到镜像仓库。CLI 默认等待部署及健康检查完成，失败返回非零退出码。
 
 ## 准备
 
-1. 在后台创建 Docker 应用，配置好端口、环境变量、数据目录、健康路径和私有仓库凭据。
-2. 打开应用的“自动部署”，创建 Token；它只绑定此应用，但可直接更新正式服务。
+1. 直接上传时在后台「Docker 应用 → 创建空应用」，填好端口和运行配置。使用仓库时先在后台部署一次仓库镜像。
+2. 打开应用的「自动部署」创建 Token。空应用或镜像包应用签发镜像包 Token，仓库应用签发同仓库更新 Token。切换来源后请使用对应类型的凭据。
 3. Token 存入私有文件或 GitHub Secret，不写进代码、聊天或命令行参数。
 
 Token 原文只显示一次，默认 30 天有效，最多保留 10 个，可随时撤销。过期、创建者失去权限或应用归属变化后，后续请求被拒绝。撤销不会取消已接受的后台任务。
 
 ## 交给 AI
 
-在应用“自动部署”中点击“交给 AI 部署”，下载通用 Skill 并复制说明，再提供新镜像地址及应用 Token 文件路径。已安装者更新整个 Skill 目录，保留自己的私有配置。
+在应用「自动部署」中点击「交给 AI 部署」，下载通用 Skill 并复制说明，提供本地项目目录或新镜像地址及应用 Token 文件路径。已安装者更新整个 Skill 目录，保留自己的私有配置。
 
-可以说：“使用 stacknest-deploy 将这个镜像部署到我的应用，等检查通过后给我链接。”首次连接会自动识别 Token 绑定的应用，不必填写应用名；断线后说“继续等待刚才的部署”，使用原任务代次，不重复提交镜像。
+可以说「用 stacknest-deploy 把当前项目在本地构建成镜像，直接上传并部署，等健康检查通过后给我链接」。AI 可以用 Token 识别应用、端口和检查路径。
 
 ## 本机使用
 
 按 [CLI 下载与校验](README.md#下载-cli)准备工具。将 `STACKNEST_URL` 设为管理端 HTTPS 地址，本机 SSH 隧道也可使用 `http://localhost:18080`。
 
+直接上传需要 v1.5.0 或更新版本的 CLI 和平台。本地构建前检查 `.dockerignore`，将 Token、密钥和导出的镜像包放在构建目录外。
+
 ```bash
 stacknest-deploy app status --token-file /私有目录/app.token
+docker build --platform linux/amd64 -t myapp:v1 .
+docker save -o ../myapp.tar myapp:v1
+stacknest-deploy app deploy --file ../myapp.tar --token-file /私有目录/app.token
+```
+
+上传中断时，用原文件和输出中的 `--expected-generation`、`--request-id` 续传。任务已提交则直接等待该代次。
+
+仓库来源改用以下命令。
+
+```bash
 stacknest-deploy app deploy --image ghcr.io/owner/app@sha256:实际摘要 \
   --token-file /私有目录/app.token
 ```

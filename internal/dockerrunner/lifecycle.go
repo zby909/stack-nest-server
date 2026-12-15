@@ -223,7 +223,7 @@ func (r *Runner) deploy(ctx context.Context, op containerapp.Operation, old insp
 		return fallback, err
 	}
 	pinned := ""
-	if op.Action == "start" || op.Action == "restart" {
+	if _, local := containerapp.ArchiveID(op.Spec.Image); local || op.Action == "start" || op.Action == "restart" {
 		pinned = op.ImageID
 	}
 	image, err := r.pull(ctx, op.Spec, pinned)

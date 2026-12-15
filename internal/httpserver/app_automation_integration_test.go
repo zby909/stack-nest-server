@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -90,7 +91,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 	if _, err = db.Exec("UPDATE container_apps SET status='ready',action='',active_sealed=sealed WHERE id=$1", app.ID); err != nil {
 		t.Fatal(err)
 	}
-	s := New(Config{Apps: apps, DeployTokens: store, AppDeployTokens: store, SitesDir: root, WebDir: root}, nil, login)
+	s := New(Config{Apps: apps, Storage: storage.New(root), DeployTokens: store, AppDeployTokens: store, SitesDir: root, WebDir: root}, nil, login)
 	// session 经邮箱验证码创建真实会话。
 	session := func(user auth.User) *http.Cookie {
 		t.Helper()
@@ -262,6 +263,73 @@ func TestAppAutomationIntegration(t *testing.T) {
 	if op := <-runtime.operations; op.Spec.Image != "example/app:v3" || len(runtime.operations) != 0 {
 		t.Fatal("unexpected extra deployment")
 	}
+	t.Run("empty-app-cli", func(t *testing.T) {
+		if w := deployRequest(s, "POST", appDeployPrefix+"uploads", plain, []byte("{}")); w.Code != 403 {
+			t.Fatal("registry grant can upload", w.Code)
+		}
+		empty := manage("POST", "/api/apps", `{"name":"Local","slug":"local-test","empty":true,"image":"","port":3131,"memoryMiB":128,"cpus":0.5,"healthPath":"/healthy","env":{"KEY":"private-env-value"}}`, ownerCookie, true)
+		var view struct{ App containerapp.App }
+		if empty.Code != 202 || json.Unmarshal(empty.Body.Bytes(), &view) != nil || view.App.Status != "empty" || view.App.Generation != 1 || view.App.Image != "" || view.App.Action != "" {
+			t.Fatal("empty app", empty.Code, empty.Body.String())
+		}
+		id := view.App.ID
+		if history, e := apps.History(ctx, id, actor); e != nil || len(history) != 0 {
+			t.Fatal("empty app has deployment", e)
+		}
+		if _, e := apps.Queue(ctx, id, actor, "start", 1); e == nil {
+			t.Fatal("empty app accepted start")
+		}
+		if _, e := apps.Save(ctx, "", actor, containerapp.Input{Name: "Bad", Slug: "bad", Spec: containerapp.Spec{Image: "upload://" + uuid.NewString() + "/bad.tar", Port: 3000, MemoryMiB: 128, CPUs: 0.5}}, 0); e == nil {
+			t.Fatal("accepted forged upload")
+		}
+		tokens := "/api/apps/" + id + "/deploy-tokens"
+		issued := manage("POST", tokens, `{"name":"AI local"}`, ownerCookie, true)
+		var cred struct {
+			Token  deploytoken.Token
+			Secret string
+		}
+		if issued.Code != 201 || json.Unmarshal(issued.Body.Bytes(), &cred) != nil || !cred.Token.CanUploadImage {
+			t.Fatal("missing local grant", issued.Code)
+		}
+		if w := deployRequest(s, "POST", appDeployPrefix+"deploy", cred.Secret, body); w.Code == 202 {
+			t.Fatal("upload token switched to registry")
+		}
+		t.Setenv("STACKNEST_DEPLOY_TOKEN", cred.Secret)
+		file := filepath.Join(t.TempDir(), "demo.tar")
+		if e := os.WriteFile(file, bytes.Repeat([]byte("X"), (4<<20)+1024), 0600); e != nil {
+			t.Fatal(e)
+		}
+		requestID := uuid.NewString()
+		args := []string{"app", "deploy", "--file", file, "--timeout", "25s", "--expected-generation", "1", "--request-id", requestID}
+		for range 2 {
+			var out, progress bytes.Buffer
+			code := deployclient.Main(ctx, args, &out, &progress)
+			var ack deployclient.Application
+			if code != 0 || json.Unmarshal(out.Bytes(), &ack) != nil || ack.Status != "ready" || ack.AppID != id || ack.Generation != 2 || ack.Port != 3131 || !ack.CanUploadImage || strings.Contains(out.String(), "private-env-value") || strings.Contains(out.String()+progress.String(), cred.Secret) {
+				t.Fatalf("archive receipt failed code=%d status=%s gen=%d: %s", code, ack.Status, ack.Generation, strings.ReplaceAll(progress.String(), cred.Secret, "[hidden]"))
+			}
+		}
+		if len(runtime.operations) != 1 {
+			t.Fatal("replayed submission", len(runtime.operations))
+		}
+		op := <-runtime.operations
+		ref, ok := containerapp.ArchiveID(op.Spec.Image)
+		if !ok || op.Spec.Port != 3131 || op.Spec.Env["KEY"] != "private-env-value" || op.ImageID != "" || op.Spec.Registry != nil || op.Spec.HealthPath != "/healthy" {
+			t.Fatal("changed settings or wrong image")
+		}
+		if _, e := os.Stat(filepath.Join(root, "app-imports", ref+".tar")); !os.IsNotExist(e) {
+			t.Fatal("staging file left", e)
+		}
+		if h, e := apps.History(ctx, id, actor); e != nil || len(h) != 1 || h[0].Source != "automation" {
+			t.Fatal("missing first deployment", e)
+		}
+		if w := manage("DELETE", tokens+"/"+cred.Token.ID, "", ownerCookie, true); w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+		if w := deployRequest(s, "GET", appDeployPrefix+"uploads/"+requestID, cred.Secret, nil); w.Code != 401 {
+			t.Fatal("revoked upload still usable", w.Code)
+		}
+	})
 	// 凭据在中间件检查后失效时，提交事务仍必须拒绝。
 	if _, err = db.Exec("UPDATE deploy_tokens SET expires_at=now()-interval '1 second' WHERE id=$1", credential.Token.ID); err != nil {
 		t.Fatal(err)

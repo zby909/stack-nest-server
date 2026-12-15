@@ -216,6 +216,7 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         canPublish: { type: boolean }
+        canUploadImage: { type: boolean, default: false, description: Application archive credentials only. }
         createdAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         lastUsedAt: { type: string, format: date-time, nullable: true }

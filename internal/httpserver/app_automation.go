@@ -59,6 +59,10 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+appDeployPrefix+"app", s.automationAppStatus)
 	mux.HandleFunc("POST "+appDeployPrefix+"deploy", s.automationAppDeploy)
+	mux.HandleFunc("POST "+appDeployPrefix+"uploads", s.createImageUpload)
+	mux.HandleFunc("GET "+appDeployPrefix+"uploads/{id}", s.imageUpload)
+	mux.HandleFunc("PATCH "+appDeployPrefix+"uploads/{id}", s.imageUpload)
+	mux.HandleFunc("DELETE "+appDeployPrefix+"uploads/{id}", s.imageUpload)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, appDeployPrefix) {
 			next.ServeHTTP(w, r)
@@ -77,6 +81,10 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 			s.deploymentUnauthorized(w)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, appDeployPrefix+"uploads") && !grant.CanUploadImage {
+			writeJSON(w, 403, map[string]string{"error": "请在空应用或镜像包应用下创建专用 Token"})
+			return
+		}
 		ctx := context.WithValue(r.Context(), deployContextKey{}, grant)
 		ctx = context.WithValue(ctx, authContextKey{}, grant.User)
 		mux.ServeHTTP(w, r.WithContext(ctx))
@@ -85,7 +93,10 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 
 // automationAppResponse 返回有界任务摘要，不包含环境变量、凭据或完整容器配置。
 func (s *Server) automationAppResponse(r *http.Request, app containerapp.App) map[string]any {
+	grant, _ := deploymentGrant(r)
 	value := map[string]any{"appId": app.ID, "slug": app.Slug, "name": app.Name, "image": app.Image, "generation": app.Generation, "status": app.Status, "url": s.appURL(r, app.Slug), "error": app.Error, "canceled": app.Canceled}
+	value["canUploadImage"] = grant.CanUploadImage && app.AcceptsArchive()
+	value["port"], value["healthPath"], value["dataPath"] = app.Port, app.HealthPath, app.DataPath
 	if app.Status == "pending" {
 		value["stage"] = "queued"
 	}
@@ -123,12 +134,29 @@ func (s *Server) automationAppStatus(w http.ResponseWriter, r *http.Request) {
 
 // automationAppDeploy 只提交持久化任务，请求断开不会中止已经接受的部署。
 func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
-	var input containerapp.ImageUpdate
+	var input struct {
+		containerapp.ImageUpdate
+		ImageUploadID string `json:"imageUploadId"`
+	}
 	if !readAuthJSON(w, r, &input) {
 		return
 	}
 	grant, _ := deploymentGrant(r)
-	app, err := s.config.Apps.DeployImage(r.Context(), grant, input)
+	var app containerapp.App
+	var err error
+	if input.ImageUploadID != "" {
+		if !grant.CanUploadImage || input.Image != "" || input.RequestID != input.ImageUploadID || input.ExpectedGeneration < 1 {
+			writeJSON(w, 400, map[string]string{"error": "镜像包凭据、请求编号或版本参数无效"})
+			return
+		}
+		app, err = s.deployImageUpload(r, grant, input.ImageUpdate)
+		if uploadError(err) {
+			s.writeUploadError(w, r, err)
+			return
+		}
+	} else {
+		app, err = s.config.Apps.DeployImage(r.Context(), grant, input.ImageUpdate)
+	}
 	if errors.Is(err, deploytoken.ErrInvalid) {
 		s.deploymentUnauthorized(w)
 		return

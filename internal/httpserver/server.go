@@ -67,6 +67,7 @@ type ProjectService interface {
 // Server 是 StackNest 的 HTTP 传输层。
 type Server struct {
 	uploads      *resumable.Store
+	imageUploads *resumable.Store
 	chunkMu      sync.Mutex
 	config       Config
 	projects     ProjectService
@@ -93,11 +94,12 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 		config.ReadSystem = systeminfo.Read
 	}
 	server := &Server{
-		uploads:  resumable.New(config.Storage, config.MaxUploadSize),
-		config:   config,
-		projects: projects,
-		auth:     authService,
-		limiter:  newLoginLimiter(),
+		uploads:      resumable.New(config.Storage, config.MaxUploadSize),
+		imageUploads: resumable.NewImages(config.Storage, containerapp.MaxImageBytes),
+		config:       config,
+		projects:     projects,
+		auth:         authService,
+		limiter:      newLoginLimiter(),
 	}
 
 	mux := http.NewServeMux()
@@ -107,6 +109,10 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 	mux.HandleFunc("GET /api/system/storage", server.GetStorageBreakdown)
 	mux.HandleFunc("PUT /api/users/{id}/role", server.ChangeUserRole)
 	mux.HandleFunc("GET /api/apps/images", server.GetAppImages)
+	mux.HandleFunc("POST /api/app-image-uploads", server.createImageUpload)
+	mux.HandleFunc("GET /api/app-image-uploads/{id}", server.imageUpload)
+	mux.HandleFunc("PATCH /api/app-image-uploads/{id}", server.imageUpload)
+	mux.HandleFunc("DELETE /api/app-image-uploads/{id}", server.imageUpload)
 	mux.HandleFunc("DELETE /api/apps/images/{imageId}", server.DeleteAppImage)
 	mux.HandleFunc("GET /api/apps/{id}/deployments", server.GetAppDeployments)
 	mux.HandleFunc("GET /api/apps/{id}/data-export", server.appExport)
@@ -149,6 +155,12 @@ func (s *Server) cleanUploads(ctx context.Context) {
 	for {
 		if err := s.uploads.Cleanup(); err != nil {
 			slog.Error("clean expired uploads", "error", err)
+		}
+		if err := s.imageUploads.Cleanup(); err != nil {
+			slog.Error("clean expired image uploads", "error", err)
+		}
+		if s.config.Apps != nil {
+			s.config.Apps.CleanStagedImages(ctx)
 		}
 		select {
 		case <-ctx.Done():

@@ -22,6 +22,9 @@ type imageInfo struct {
 
 // pull 在拉取期间持续检查 Docker 文件系统，错误消息不携带仓库凭据。
 func (r *Runner) pull(ctx context.Context, spec containerapp.Spec, pinned string) (value imageInfo, pullErr error) {
+	if id, ok := containerapp.ArchiveID(spec.Image); ok {
+		return r.loadArchive(ctx, spec, id, pinned)
+	}
 	r.stage(ctx, "pulling")
 	if pinned != "" && strings.HasPrefix(pinned, "sha256:") && len(pinned) == 71 {
 		if err := r.engine.call(ctx, "GET", "/images/"+url.PathEscape(pinned)+"/json", nil, &value); err == nil {

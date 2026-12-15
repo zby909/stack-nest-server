@@ -62,8 +62,9 @@ type Spec struct {
 
 // Input 允许保留已有敏感配置，编辑时不需要回显密码。
 type Input struct {
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	Empty bool   `json:"empty,omitempty"`
+	Name  string `json:"name"`
+	Slug  string `json:"slug"`
 	Spec
 	ReplaceEnv    bool               `json:"replaceEnv"`
 	EnvPatch      map[string]*string `json:"envPatch,omitempty"`
@@ -184,7 +185,20 @@ func ValidSlug(slug string) bool { return slugPattern.MatchString(slug) }
 
 // Validate 同时用于后台和运行器，防止内部调用绕过资源、路径限制。
 func (s Spec) Validate() error {
-	if len(s.Image) > 256 || !imagePattern.MatchString(s.Image) || strings.HasPrefix(s.Image, "sha256:") || strings.Contains(s.Image, "localhost") {
+	return s.validate(false)
+}
+
+// validate 仅在明确保存或读取空配置时允许缺少镜像。运行器始终使用严格校验。
+func (s Spec) validate(empty bool) error {
+	if empty {
+		if s.Image != "" || s.Registry != nil {
+			return invalid("空应用不能设置镜像或仓库凭据")
+		}
+	} else if _, ok := ArchiveID(s.Image); ok {
+		if s.Registry != nil {
+			return invalid("上传镜像包不能使用仓库凭据")
+		}
+	} else if len(s.Image) > 256 || !imagePattern.MatchString(s.Image) || strings.HasPrefix(s.Image, "sha256:") || strings.Contains(s.Image, "localhost") {
 		return invalid("镜像地址格式无效，请使用仓库镜像地址")
 	}
 	if s.Port < 1 || s.Port > 65535 {

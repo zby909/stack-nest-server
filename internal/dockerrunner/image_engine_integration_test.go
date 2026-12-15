@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"stacknest/server/internal/containerapp"
+	"stacknest/server/internal/storage"
 )
 
 // TestImageCleanupEngineIntegration 用无网络的临时 scratch 镜像验证真实 Docker 删除语义。
@@ -49,6 +50,16 @@ func TestImageCleanupEngineIntegration(t *testing.T) {
 	}
 	defer r.engine.call(context.Background(), "DELETE", "/images/"+info.ID+"?force=false&noprune=true", nil, nil)
 	r.recordPulledImage(info, tag, before)
+	// 在删除测试镜像前用真实 Docker 保存样本，随后通过 Runner 重新导入。
+	upload := uuid.NewString()
+	stage := filepath.Join(r.dataDir, "app-imports")
+	if err := os.MkdirAll(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(stage, upload+".tar")
+	if out, err := exec.CommandContext(ctx, "docker", "-H", "unix://"+socket, "image", "save", "-o", archive, tag).CombinedOutput(); err != nil {
+		t.Fatalf("save fixture: %v %s", err, out)
+	}
 	// call 通过运行器入口执行真实清单和删除，不直接依赖 Docker CLI 的清理行为。
 	call := func(path string, input containerapp.ImageRequest) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(input)
@@ -101,5 +112,27 @@ func TestImageCleanupEngineIntegration(t *testing.T) {
 		if !after[id] {
 			t.Fatal("unrelated image changed", id)
 		}
+	}
+	r.guard = storage.New(r.dataDir)
+	spec := containerapp.Spec{Image: "upload://" + upload + "/example.tar"}
+	loaded, err := r.pull(ctx, spec, "")
+	if err != nil || !containerapp.ValidImageID(loaded.ID) || before[loaded.ID] {
+		t.Fatal("import fixture", err, loaded.ID)
+	}
+	defer r.engine.call(context.Background(), "DELETE", "/images/"+loaded.ID+"?force=false&noprune=true", nil, nil)
+	if _, err = r.inspectImage(ctx, tag); err != errMissing {
+		t.Fatal("untrusted tag restored", err)
+	}
+	if value, e := r.inspectImage(ctx, containerapp.ArchiveTag(upload)); e != nil || value.ID != loaded.ID {
+		t.Fatal("internal reference", e)
+	}
+	if err = os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	if value, e := r.pull(ctx, spec, loaded.ID); e != nil || value.ID != loaded.ID {
+		t.Fatal("reuse after removing tar", e)
+	}
+	if w := call("/images/delete", containerapp.ImageRequest{ID: loaded.ID, ExpectedReference: spec.Image}); w.Code != 200 {
+		t.Fatalf("cleanup imported image: %d %s", w.Code, w.Body.String())
 	}
 }

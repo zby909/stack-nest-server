@@ -52,5 +52,5 @@ func open(secret, id, value string) (Spec, error) {
 	if err = json.Unmarshal(plain, &spec); err != nil {
 		return spec, errors.New("应用配置格式无效")
 	}
-	return spec, spec.Validate()
+	return spec, spec.validate(spec.Image == "")
 }

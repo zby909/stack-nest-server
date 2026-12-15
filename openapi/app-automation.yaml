@@ -26,11 +26,56 @@ paths:
               schema: { $ref: '#/components/schemas/Application' }
         '401': { description: Invalid or wrong-resource Token }
         '409': { description: The requested generation is no longer current }
+  /api/app-deploy/v1/uploads:
+    post:
+      summary: Create or resume a docker save archive for this Token's application
+      description: Requires canUploadImage. The Token binds the app, owner and slug. Reuse the ID and original generation for retries within 24 hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, expectedGeneration, fileName, size, sha256]
+              properties:
+                id: {type: string, format: uuid}
+                expectedGeneration: {type: integer, format: int64, minimum: 1}
+                fileName: {type: string, description: A .tar basename of up to 200 bytes}
+                size: {type: integer, format: int64, minimum: 1, maximum: 2147483648}
+                sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '201': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '403': {description: Registry-only Token}
+        '409': {description: Generation or upload changed}
+  /api/app-deploy/v1/uploads/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      responses:
+        '200': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '404': {description: Unknown or expired upload}
+    patch:
+      summary: Append 64 KiB to 4 MiB at the confirmed offset. The last chunk may be smaller.
+      parameters:
+        - {name: Upload-Offset, in: header, required: true, schema: {type: integer, format: int64, minimum: 0}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '409': {description: Offset mismatch}
+    delete:
+      responses:
+        '204': {description: Discard temporary upload without canceling accepted deployments}
   /api/app-deploy/v1/deploy:
     post:
-      summary: Deploy a new version from the same image repository
+      summary: Deploy a same-repository version or a completed local image archive
       description: >-
-        Keeps all existing configuration and credentials. A tag or SHA256 digest is required.
+        Keeps existing application configuration. Registry credentials require a tag or digest.
+        Archive credentials require imageUploadId equal to requestId and an empty image.
         Atomically rechecks the grant and generation before queuing. The same requestId,
         Token, image and expectedGeneration return the original generation without queuing again.
         Only the most recent automation receipt is retained; stale replays conflict.
@@ -45,6 +90,7 @@ paths:
               required: [image, expectedGeneration, requestId]
               properties:
                 image: { type: string, maxLength: 256 }
+                imageUploadId: { type: string, format: uuid }
                 expectedGeneration: { type: integer, format: int64, minimum: 1 }
                 requestId: { type: string, format: uuid }
       responses:
@@ -80,7 +126,7 @@ paths:
     post:
       security: [{ SecureSessionCookie: [] }, { SessionCookie: [] }]
       summary: Application manager grants direct deployment permission
-      description: Requires a same-origin management session. The secret is shown once.
+      description: Empty and uploaded applications issue archive-only Tokens. Registry applications issue same-repository Tokens. The secret is shown once.
       requestBody:
         required: true
         content:
@@ -139,7 +185,11 @@ components:
         name: { type: string }
         image: { type: string, description: Current saved image; restored to the previous configuration after failure. }
         generation: { type: integer, format: int64, minimum: 1 }
-        status: { type: string, enum: [pending, deploying, ready, stopped, error] }
+        status: { type: string, enum: [empty, pending, deploying, ready, stopped, error] }
+        canUploadImage: { type: boolean, description: Token and current application both allow archive deployment. }
+        port: {type: integer}
+        healthPath: {type: string}
+        dataPath: {type: string}
         stage: { type: string }
         url: { type: string, format: uri }
         error: { type: string }

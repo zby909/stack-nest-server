@@ -80,7 +80,7 @@ AI 上传完成后，切回管理后台或打开项目的“版本”即可看�
 ## 命令行与自动部署
 
 - [静态项目](AUTOMATION.md) — 上传、续传、预览和确认发布。
-- [Docker 应用](DOCKER_AUTOMATION.md) — 更新已有应用的镜像及查询部署结果。
+- [Docker 应用](DOCKER_AUTOMATION.md) — 让 AI 为预先创建的空应用上传本地镜像包，或从镜像仓库更新版本。
 
 ### 下载 CLI
 

@@ -104,12 +104,23 @@ func (s *Server) saveApp(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	var input struct {
 		containerapp.Input
-		Generation int64 `json:"generation"`
+		Generation    int64  `json:"generation"`
+		ImageUploadID string `json:"imageUploadId"`
 	}
 	if !readAppJSON(w, r, &input) {
 		return
 	}
-	value, err := s.config.Apps.Save(r.Context(), id, s.appActor(r), input.Input, input.Generation)
+	var value containerapp.App
+	var err error
+	if input.ImageUploadID != "" {
+		value, err = s.saveImageUpload(r, id, input.ImageUploadID, input.Input, input.Generation)
+		if uploadError(err) {
+			s.writeUploadError(w, r, err)
+			return
+		}
+	} else {
+		value, err = s.config.Apps.Save(r.Context(), id, s.appActor(r), input.Input, input.Generation)
+	}
 	if err != nil {
 		s.writeAppError(w, r, err)
 		return

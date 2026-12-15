@@ -41,8 +41,8 @@ func (s *Store) CreateAppDeployToken(ctx context.Context, value deploytoken.Toke
 	if count >= deploytoken.MaxTokens {
 		return deploytoken.ErrLimit
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO deploy_tokens (id,app_id,owner_user_id,creator_user_id,name,token_hash,can_publish,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,false,$7,$8)`, value.ID, value.AppID, owner, actor.ID, value.Name, value.Hash, value.CreatedAt, value.ExpiresAt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO deploy_tokens (id,app_id,owner_user_id,creator_user_id,name,token_hash,can_publish,created_at,expires_at,can_upload_image)
+		VALUES ($1,$2,$3,$4,$5,$6,false,$7,$8,$9)`, value.ID, value.AppID, owner, actor.ID, value.Name, value.Hash, value.CreatedAt, value.ExpiresAt, value.CanUploadImage)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (s *Store) ListAppDeployTokens(ctx context.Context, id string, actor auth.U
 	if _, err = tokenApp(ctx, tx, id, actor); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name,t.created_at,t.expires_at,t.last_used_at,u.email
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name,t.created_at,t.expires_at,t.last_used_at,u.email,t.can_upload_image
 		FROM deploy_tokens t JOIN auth_users u ON u.id=t.creator_user_id WHERE t.app_id=$1 ORDER BY t.created_at DESC,t.id`, id)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (s *Store) ListAppDeployTokens(ctx context.Context, id string, actor auth.U
 	values := []deploytoken.Token{}
 	for rows.Next() {
 		var value deploytoken.Token
-		if err = rows.Scan(&value.ID, &value.Name, &value.CreatedAt, &value.ExpiresAt, &value.LastUsedAt, &value.CreatedBy); err != nil {
+		if err = rows.Scan(&value.ID, &value.Name, &value.CreatedAt, &value.ExpiresAt, &value.LastUsedAt, &value.CreatedBy, &value.CanUploadImage); err != nil {
 			return nil, err
 		}
 		values = append(values, value)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -82,9 +83,19 @@ func (s *Service) Get(ctx context.Context, id string, actor Actor) (App, error) 
 
 // Save 先检查资源与磁盘，再保存任务；编辑时保留未替换的敏感信息。
 func (s *Service) Save(ctx context.Context, id string, actor Actor, input Input, generation int64) (App, error) {
+	return s.save(ctx, id, actor, input, generation, nil)
+}
+
+// save 上传来源只由已校验的文件建立。直接提交本地引用时，只能沿用本应用已运行的版本。
+func (s *Service) save(ctx context.Context, id string, actor Actor, input Input, generation int64, archive *os.File) (App, error) {
 	s.imageMu.RLock()
 	defer s.imageMu.RUnlock()
 	create := id == ""
+	input.Image = strings.TrimSpace(input.Image)
+	uploadID, local := ArchiveID(input.Image)
+	if local && (input.Registry != nil || (create && archive == nil)) {
+		return App{}, invalid("请上传本应用的镜像包")
+	}
 	var a App
 	if create {
 		if input.EnvPatch != nil {
@@ -102,9 +113,15 @@ func (s *Service) Save(ctx context.Context, id string, actor Actor, input Input,
 		if a.Generation != generation {
 			return a, ErrBusy
 		}
+		if input.Empty && a.Status != "empty" {
+			return a, invalid("已有镜像的应用不能改为空应用")
+		}
 		previous, err := open(s.secret, id, a.Sealed)
 		if err != nil {
 			return a, err
+		}
+		if local && archive == nil && (previous.Image != input.Image || a.ActiveSealed == "" || !ValidImageID(a.ImageID)) {
+			return a, invalid("不能使用其他应用的本地镜像，请重新上传镜像包")
 		}
 		if input.StartupTimeoutSeconds == 0 {
 			input.StartupTimeoutSeconds = previous.StartupTimeoutSeconds
@@ -120,7 +137,7 @@ func (s *Service) Save(ctx context.Context, id string, actor Actor, input Input,
 		} else if !input.ReplaceEnv {
 			input.Env = previous.Env
 		}
-		if !input.ClearRegistry && input.Registry == nil && registryHost(input.Image) == registryHost(previous.Image) {
+		if !local && !input.ClearRegistry && input.Registry == nil && registryHost(input.Image) == registryHost(previous.Image) {
 			input.Registry = previous.Registry
 		}
 		if input.Slug != "" && input.Slug != a.Slug {
@@ -131,19 +148,23 @@ func (s *Service) Save(ctx context.Context, id string, actor Actor, input Input,
 	if utf8.RuneCountInString(input.Name) < 1 || utf8.RuneCountInString(input.Name) > 100 || !ValidSlug(a.Slug) {
 		return a, invalid("名称须为 1–100 字符，标识须为 1–32 位小写字母、数字或连字符")
 	}
-	input.Image = strings.TrimSpace(input.Image)
 	if input.ClearRegistry {
 		input.Registry = nil
 	}
-	if err := input.Spec.Validate(); err != nil {
+	if err := input.Spec.validate(input.Empty); err != nil {
 		return a, err
 	}
 	input.StartupTimeoutSeconds = int(input.Spec.StartupTimeout() / time.Second)
-	if err := s.runtime.Health(ctx); err != nil {
-		return a, ErrUnavailable
-	}
-	if err := s.guard.Check(2 * MaxImageBytes); err != nil {
-		return a, invalid("磁盘可用空间不足，已暂停部署")
+	if input.Empty {
+		a.Status = "empty"
+	} else {
+		a.Status = "pending"
+		if err := s.runtime.Health(ctx); err != nil {
+			return a, ErrUnavailable
+		}
+		if err := s.guard.Check(2 * MaxImageBytes); err != nil {
+			return a, invalid("磁盘可用空间不足，已暂停部署")
+		}
 	}
 	var err error
 	a.Sealed, err = seal(s.secret, a.ID, input.Spec)
@@ -151,7 +172,15 @@ func (s *Service) Save(ctx context.Context, id string, actor Actor, input Input,
 		return a, err
 	}
 	a.Name, a.MemoryMiB, a.Image = input.Name, input.MemoryMiB, input.Image
+	if archive != nil {
+		if !local || s.stageArchive(uploadID, archive) != nil {
+			return a, ErrUnavailable
+		}
+	}
 	if err = s.store.SaveApp(ctx, a, actor, create); err != nil {
+		if archive != nil && (errors.Is(err, ErrBusy) || errors.Is(err, ErrQuota) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalid)) {
+			s.releaseArchive(input.Image)
+		}
 		return a, err
 	}
 	return s.Get(ctx, a.ID, actor)
@@ -184,6 +213,9 @@ func (s *Service) Queue(ctx context.Context, id string, actor Actor, action stri
 
 // State 只检查已授权应用的容器状态，不泄漏 Docker 的完整 inspect。
 func (s *Service) State(ctx context.Context, a App) (Result, error) {
+	if a.Status == "empty" {
+		return Result{}, ErrNotFound
+	}
 	return s.runtime.State(ctx, a.ID, a.ContainerID)
 }
 
@@ -272,14 +304,25 @@ func (s *Service) execute(ctx context.Context, a App) bool {
 	started := time.Now()
 	spec, err := open(s.secret, a.ID, a.Sealed)
 	result := Result{ContainerID: a.ContainerID, ImageID: a.ImageID, State: "unknown"}
-	if err == nil {
+	if err == nil && spec.Image == "" {
+		if a.Action != "delete" || a.ContainerID != "" || a.ImageID != "" || a.ActiveSealed != "" {
+			err = invalid("请先部署镜像")
+		}
+	} else if err == nil {
 		a.MemoryMiB = spec.MemoryMiB
 		var limits LimitsView
 		limits, err = s.Limits(ctx)
 		if err == nil {
 			// 运行器先结束任务，额外一分钟用于恢复旧容器并返回明确错误。
 			task, cancel := context.WithTimeoutCause(ctx, OperationTimeout(a.Action)+time.Minute, ErrOperationTimeout)
-			result, err = s.runtime.Operate(task, Operation{ID: a.ID, Generation: a.Generation, Action: a.Action, Spec: spec, ImageID: a.ImageID, Limits: &limits.Limits})
+			pinned := a.ImageID
+			if _, local := ArchiveID(spec.Image); local && a.Action == "deploy" {
+				// 上传新包时旧版编号仅用于失败恢复，不能误作本次候选镜像。
+				if active, e := open(s.secret, a.ID, a.ActiveSealed); e != nil || active.Image != spec.Image {
+					pinned = ""
+				}
+			}
+			result, err = s.runtime.Operate(task, Operation{ID: a.ID, Generation: a.Generation, Action: a.Action, Spec: spec, ImageID: pinned, Limits: &limits.Limits})
 			if cause := context.Cause(task); cause != nil {
 				err = cause
 			}
@@ -318,6 +361,9 @@ func (s *Service) execute(ctx context.Context, a App) bool {
 		if !waitWorkerRetry(ctx) {
 			return false
 		}
+	}
+	if a.Action == "deploy" {
+		s.releaseArchive(spec.Image)
 	}
 	event := activity.Event{ID: uuid.NewString(), CreatedAt: started.UTC(), Action: "app-" + a.Action, Actor: a.ActorEmail, ActorID: a.ActorID, ProjectOwnerID: a.OwnerID, Slug: a.Slug, Status: "succeeded", Message: "应用操作已完成", DurationMS: time.Since(started).Milliseconds()}
 	if err != nil {

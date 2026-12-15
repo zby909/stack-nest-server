@@ -18,10 +18,12 @@ const appHelp = `StackNest Docker 应用自动部署
 
   stacknest-deploy app status [--generation N]
   stacknest-deploy app deploy --image 仓库:标签或仓库@sha256:摘要 [--no-wait]
+  stacknest-deploy app deploy --file app.tar [--no-wait]
   stacknest-deploy app wait --generation N
 
 使用应用专属 Token：STACKNEST_DEPLOY_TOKEN 或 --token-file；地址：STACKNEST_URL 或 --url。
-deploy 更新正式应用，沿用后台已有配置，仅允许同一镜像仓库。推荐使用不可变摘要。
+deploy 更新正式应用，沿用后台已有配置。仓库 Token 仅可更新同一仓库的版本。
+空应用或镜像包应用使用专用 Token 和 docker save 导出的单个 Linux amd64 .tar，最大 2 GiB。
 默认等待最多 75 分钟，--timeout 可调整；超时或 Ctrl+C 不会取消已提交任务。
 断线后用 app wait --generation N 继续等待。--no-wait 只提交，返回排队回执，不表示成功。
 重试未确认的提交可同时指定 --request-id UUID 和 --expected-generation 原基线。
@@ -57,13 +59,14 @@ func appMain(ctx context.Context, args []string, out, stderr io.Writer) int {
 	base := fs.String("url", os.Getenv("STACKNEST_URL"), "管理端地址")
 	tokenFile := fs.String("token-file", "", "私有 Token 文件")
 	var generation *int64
-	var image, requestID *string
+	var image, file, requestID *string
 	var expected *int64
 	var noWait *bool
 	var timeout *time.Duration
 	switch action {
 	case "deploy":
 		image = fs.String("image", "", "同一仓库的镜像标签或摘要")
+		file = fs.String("file", "", "docker save 导出的单镜像 .tar 文件")
 		expected = fs.Int64("expected-generation", 0, "原应用代次，默认读取一次当前代次")
 		requestID = fs.String("request-id", "", "重试未确认提交的原请求 UUID")
 		noWait = fs.Bool("no-wait", false, "只提交，不等待部署完成")
@@ -91,8 +94,8 @@ func appMain(ctx context.Context, args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	if action == "deploy" {
-		if strings.TrimSpace(*image) == "" || *expected < 0 {
-			fmt.Fprintln(stderr, "请提供 --image 和有效基线")
+		if (strings.TrimSpace(*image) == "") == (strings.TrimSpace(*file) == "") || *expected < 0 {
+			fmt.Fprintln(stderr, "请提供 --image 或 --file 其中一项和有效基线")
 			return 2
 		}
 		if *requestID != "" {
@@ -119,7 +122,11 @@ func appMain(ctx context.Context, args []string, out, stderr io.Writer) int {
 	}
 	var result Application
 	if action == "deploy" {
-		result, err = c.DeployApplication(ctx, *image, *expected, *requestID)
+		if strings.TrimSpace(*file) != "" {
+			result, err = c.UploadApplication(ctx, *file, *expected, *requestID, stderr)
+		} else {
+			result, err = c.DeployApplication(ctx, *image, *expected, *requestID)
+		}
 		if err == nil {
 			fmt.Fprintf(stderr, "已提交应用 %s · 代次 %d；断线可用 app wait --generation %d 继续等待。\n", result.Slug, result.Generation, result.Generation)
 			if !*noWait {

@@ -36,19 +36,20 @@ var (
 
 // Request 固定一次续传的文件和目标，客户端编号仅作幂等键，不作为权限凭据。
 type Request struct {
-	ReplaceDraftID string `json:"replaceDraftId,omitempty"`
-	Preview        bool   `json:"preview,omitempty"`
-	Notes          string `json:"notes,omitempty"`
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Name           string `json:"name"`
-	Description    string `json:"description"`
-	Slug           string `json:"slug"`
-	ProjectID      string `json:"projectId,omitempty"`
-	ExpectedID     string `json:"expectedId"`
-	FileName       string `json:"fileName"`
-	Size           int64  `json:"size"`
-	SHA256         string `json:"sha256"`
+	ImageGeneration int64  `json:"imageGeneration,omitempty"`
+	ReplaceDraftID  string `json:"replaceDraftId,omitempty"`
+	Preview         bool   `json:"preview,omitempty"`
+	Notes           string `json:"notes,omitempty"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Slug            string `json:"slug"`
+	ProjectID       string `json:"projectId,omitempty"`
+	ExpectedID      string `json:"expectedId"`
+	FileName        string `json:"fileName"`
+	Size            int64  `json:"size"`
+	SHA256          string `json:"sha256"`
 }
 
 // Ticket 在数据卷持久化偏移与发布收据，服务重启后可以继续。
@@ -64,6 +65,7 @@ type Ticket struct {
 // Store 将临时文件保存在静态目录外，发布期间仍允许其他任务查询和续传。
 type Store struct {
 	dir        string
+	images     bool
 	guard      *storage.Guard
 	maxSize    int64
 	mu         sync.Mutex
@@ -75,6 +77,19 @@ type Store struct {
 // New 使用应用数据卷，未完成文件不进入站点和数据库备份。
 func New(guard *storage.Guard, maxSize int64) *Store {
 	return &Store{dir: filepath.Join(guard.Dir, "uploads"), guard: guard, maxSize: min(maxSize, storage.MaxArchiveBytes), now: time.Now}
+}
+
+// NewImages 隔离镜像和站点的会话、容量上限与临时目录，不能跨接口消费同一文件。
+func NewImages(guard *storage.Guard, limit int64) *Store {
+	return &Store{dir: filepath.Join(guard.Dir, "image-uploads"), images: true, guard: guard, maxSize: limit, now: time.Now}
+}
+
+// budget 在传片前为剩余包体及 Docker 导入保留空间。
+func (s *Store) budget(remaining int64) int64 {
+	if s.images {
+		return remaining + 2*s.maxSize
+	}
+	return storage.UploadBudget
 }
 
 // validID 只允许规范 UUID，拒绝路径片段和平台特殊名称。
@@ -95,7 +110,15 @@ func (s *Store) Validate(input Request) error {
 	if input.FileName == "" || len(input.FileName) > 255 || strings.ContainsAny(input.FileName, "/\\\x00\r\n") {
 		return ErrInvalid
 	}
-	if !project.SupportedUploadFile(input.FileName) {
+	if s.images {
+		if input.Kind != "image" || input.ImageGeneration < 0 || !strings.HasSuffix(strings.ToLower(input.FileName), ".tar") || len(input.FileName) > 200 ||
+			!project.ValidSlug(input.Slug) || (input.ProjectID != "" && !validID(input.ProjectID)) || input.Name != "" || input.Description != "" ||
+			input.Notes != "" || input.Preview || input.ExpectedID != "" || input.ReplaceDraftID != "" {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if input.ImageGeneration != 0 || !project.SupportedUploadFile(input.FileName) {
 		return ErrInvalid
 	}
 	if input.ReplaceDraftID != "" && (input.Kind != "update" || !input.Preview ||
@@ -146,10 +169,10 @@ func (s *Store) Create(owner string, input Request) (Ticket, error) {
 	if err != nil {
 		return Ticket{}, err
 	}
-	if active >= 8 || own >= 2 || count >= 128 {
+	if active >= 8 || own >= 2 || count >= 128 || (s.images && active >= 4) {
 		return Ticket{}, ErrLimit
 	}
-	if err := s.guard.Check(storage.UploadBudget); err != nil {
+	if err := s.guard.Check(s.budget(input.Size)); err != nil {
 		return Ticket{}, err
 	}
 	target := input.Slug
@@ -222,7 +245,7 @@ func (s *Store) Append(ctx context.Context, id, owner string, offset int64, data
 	if err := ctx.Err(); err != nil {
 		return ticket, err
 	}
-	if err := s.guard.Check(storage.UploadBudget); err != nil {
+	if err := s.guard.Check(s.budget(remaining)); err != nil {
 		return ticket, err
 	}
 	file, err := os.OpenFile(filepath.Join(s.dir, id, "archive"), os.O_WRONLY, 0o600)

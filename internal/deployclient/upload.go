@@ -166,6 +166,12 @@ func (c *Client) sendChunks(ctx context.Context, f *os.File, r resumable.Request
 		minChunk = status.ChunkSize // 未声明最小值的旧服务只接受固定分片。
 	}
 	chunkSize := max(minChunk, min(int64(512<<10), status.ChunkSize))
+	prefix := apiPrefix
+	if r.Kind == "image" {
+		prefix = appAPIPrefix
+		chunkSize = status.ChunkSize
+	}
+	path := prefix + "uploads/" + r.ID
 	failures := 0
 	for {
 		if err := checkStatus(*status, r); err != nil {
@@ -180,7 +186,7 @@ func (c *Client) sendChunks(ctx context.Context, f *os.File, r resumable.Request
 			return err
 		}
 		var next Status
-		err := c.request(ctx, "PATCH", "uploads/"+r.ID, data, &offset, &next)
+		err := c.requestEndpoint(ctx, "PATCH", path, data, &offset, &next)
 		if err == nil {
 			if checkStatus(next, r) != nil || next.Offset != offset+int64(len(data)) {
 				return errors.New("分片确认偏移异常")
@@ -208,7 +214,7 @@ func (c *Client) sendChunks(ctx context.Context, f *os.File, r resumable.Request
 		if api == nil || api.Status == 408 || api.Status >= 500 {
 			chunkSize = max(minChunk, chunkSize/2)
 		}
-		if err = c.retry(ctx, func() error { return c.request(ctx, "GET", "uploads/"+r.ID, nil, nil, &next) }); err != nil {
+		if err = c.retry(ctx, func() error { return c.requestEndpoint(ctx, "GET", path, nil, nil, &next) }); err != nil {
 			return err
 		}
 		if checkStatus(next, r) != nil || next.Offset < offset {

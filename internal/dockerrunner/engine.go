@@ -30,7 +30,9 @@ func NewEngine(socket string) *Engine {
 // request 不回显 Docker 错误正文，避免环境变量与私有仓库凭据出现在响应里。
 func (e *Engine) request(ctx context.Context, method, path string, body any, headers map[string]string) (*http.Response, error) {
 	var reader io.Reader
-	if body != nil {
+	if stream, ok := body.(io.Reader); ok {
+		reader = stream
+	} else if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return nil, err

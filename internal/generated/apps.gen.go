@@ -37,6 +37,7 @@ const (
 	AppProgressStageDeleting       AppProgressStage = "deleting"
 	AppProgressStageFailed         AppProgressStage = "failed"
 	AppProgressStageHealthchecking AppProgressStage = "healthchecking"
+	AppProgressStageImporting      AppProgressStage = "importing"
 	AppProgressStagePreparing      AppProgressStage = "preparing"
 	AppProgressStagePulling        AppProgressStage = "pulling"
 	AppProgressStageQueued         AppProgressStage = "queued"
@@ -64,6 +65,8 @@ func (e AppProgressStage) Valid() bool {
 	case AppProgressStageFailed:
 		return true
 	case AppProgressStageHealthchecking:
+		return true
+	case AppProgressStageImporting:
 		return true
 	case AppProgressStagePreparing:
 		return true
@@ -126,6 +129,7 @@ func (e AppRuntimeHealthCheck) Valid() bool {
 // Defines values for ContainerAppStatus.
 const (
 	ContainerAppStatusDeploying ContainerAppStatus = "deploying"
+	ContainerAppStatusEmpty     ContainerAppStatus = "empty"
 	ContainerAppStatusError     ContainerAppStatus = "error"
 	ContainerAppStatusPending   ContainerAppStatus = "pending"
 	ContainerAppStatusReady     ContainerAppStatus = "ready"
@@ -136,6 +140,8 @@ const (
 func (e ContainerAppStatus) Valid() bool {
 	switch e {
 	case ContainerAppStatusDeploying:
+		return true
+	case ContainerAppStatusEmpty:
 		return true
 	case ContainerAppStatusError:
 		return true
@@ -195,6 +201,9 @@ type AppInput struct {
 	// DataPath 可选的单个容器内持久化目录
 	DataPath *string `json:"dataPath,omitempty"`
 
+	// Empty 创建空应用或修改空应用配置，image 传空字符串。预留配额，不入队。
+	Empty *bool `json:"empty,omitempty"`
+
 	// Env 最多 64 个变量，总体积 16 KiB
 	Env *map[string]string `json:"env,omitempty"`
 
@@ -207,12 +216,15 @@ type AppInput struct {
 	// HealthPath 可选 HTTP 路径，例如 /health；启动等待时间内返回 2xx 才就绪，留空仅检查端口
 	HealthPath *string `json:"healthPath,omitempty"`
 
-	// Image Linux amd64 仓库镜像地址，可使用标签或摘要
-	Image     string `json:"image"`
-	MemoryMiB int    `json:"memoryMiB"`
-	Name      string `json:"name"`
-	Port      int    `json:"port"`
-	Registry  *struct {
+	// Image Linux amd64 仓库镜像地址。新上传镜像包时传空字符串；沿用本应用已成功导入的镜像时原样回传 image。
+	Image string `json:"image"`
+
+	// ImageUploadId 已传完的镜像包会话编号。必须同时传 slug，不可指定镜像地址或仓库凭据。
+	ImageUploadId *string `json:"imageUploadId,omitempty"`
+	MemoryMiB     int     `json:"memoryMiB"`
+	Name          string  `json:"name"`
+	Port          int     `json:"port"`
+	Registry      *struct {
 		Password *string `json:"password,omitempty"`
 		Username string  `json:"username"`
 	} `json:"registry,omitempty"`
@@ -316,14 +328,16 @@ type ContainerApp struct {
 	HasRegistry bool      `json:"hasRegistry"`
 	HealthPath  *string   `json:"healthPath,omitempty"`
 	Id          string    `json:"id"`
-	Image       string    `json:"image"`
-	ImageId     *string   `json:"imageId,omitempty"`
-	MemoryMiB   int       `json:"memoryMiB"`
-	Name        string    `json:"name"`
-	OwnerEmail  string    `json:"ownerEmail"`
-	OwnerId     string    `json:"ownerId"`
-	Port        int       `json:"port"`
-	Slug        string    `json:"slug"`
+
+	// Image 仓库地址或 upload://编号/原文件名。上传来源仅供当前应用回传。
+	Image      string  `json:"image"`
+	ImageId    *string `json:"imageId,omitempty"`
+	MemoryMiB  int     `json:"memoryMiB"`
+	Name       string  `json:"name"`
+	OwnerEmail string  `json:"ownerEmail"`
+	OwnerId    string  `json:"ownerId"`
+	Port       int     `json:"port"`
+	Slug       string  `json:"slug"`
 
 	// StartupTimeoutSeconds 实际启动等待秒数，旧配置返回 60
 	StartupTimeoutSeconds *int               `json:"startupTimeoutSeconds,omitempty"`

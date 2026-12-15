@@ -3,6 +3,56 @@ info:
   title: StackNest Docker 部署记录与镜像空间
   version: 1.0.0
 paths:
+  /api/app-image-uploads:
+    post:
+      description: 创建或恢复当前用户的 docker save 镜像包上传。更新时同时绑定 appId。分片全部传完后，在创建或更新应用时传 imageUploadId 入队。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, slug, fileName, size, sha256]
+              properties:
+                id: {type: string, format: uuid}
+                slug: {type: string, maxLength: 32}
+                appId: {type: string, format: uuid}
+                fileName: {type: string, description: .tar 文件名，最长 200 字节}
+                size: {type: integer, format: int64, minimum: 1, maximum: 2147483648}
+                sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '201': {description: 上传进度, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '400': {description: 参数无效}
+        '404': {description: 目标应用不可用}
+        '409': {description: 会话参数冲突}
+        '429': {description: 未完成上传过多}
+        '507': {description: 空间不足}
+  /api/app-image-uploads/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      description: 仅上传者可查询，未完成记录保留 24 小时。
+      responses:
+        '200': {description: 上传进度, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '404': {description: 不存在或已过期}
+    patch:
+      description: 依次发送 64 KiB 到 4 MiB 的分片，最后一片可更小。
+      parameters:
+        - {name: Upload-Offset, in: header, required: true, schema: {type: integer, format: int64, minimum: 0}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {description: 上传进度, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '409': {description: 偏移不符}
+        '429': {description: 其他分片正在传输}
+    delete:
+      description: 释放自己的临时上传。已入队的应用不受影响。
+      responses:
+        '204': {description: 已放弃}
   /api/apps/{id}/deployments:
     get:
       description: 当前应用所有者或管理员可读取最近十次部署摘要。旧任务不回填；环境变量和仓库凭据不进入历史。
