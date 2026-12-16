@@ -1,12 +1,14 @@
 package httpserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -278,4 +280,65 @@ func (b *brokenChunk) Read(data []byte) (int, error) {
 		err = io.ErrUnexpectedEOF
 	}
 	return n, err
+}
+
+type shortChunkDeadline struct{ http.ResponseWriter }
+
+// SetReadDeadline 缩短测试中的分片等待时间，保留清空期限的行为。
+func (w shortChunkDeadline) SetReadDeadline(deadline time.Time) error {
+	if !deadline.IsZero() {
+		deadline = time.Now().Add(50 * time.Millisecond)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline)
+}
+
+// TestChunkTimeoutClosesConnection 模拟代理迟到的尾包，避免在已取消的连接上继续处理其他请求。
+func TestChunkTimeoutClosesConnection(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.NewString()
+	_, err := s.uploads.Create("alice", resumable.Request{ID: id, Kind: "create", Name: "Demo", Slug: "demo",
+		FileName: "site.zip", Size: 2, SHA256: strings.Repeat("a", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		s.appendChunk(shortChunkDeadline{w}, r, s.uploads, id, "alice", 0)
+	}))
+	defer ts.Close()
+	conn, err := net.DialTimeout("tcp", ts.Listener.Addr().String(), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err = io.WriteString(conn, "PATCH / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\n\r\na"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upload did not time out")
+	}
+	// 最后一个字节到达时，超时响应可能已关闭连接。
+	_, _ = io.WriteString(conn, "b")
+	reader := bufio.NewReader(conn)
+	res, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusRequestTimeout {
+		t.Fatal(res.StatusCode)
+	}
+	if !res.Close || res.Header.Get("Retry-After") == "" {
+		t.Fatal("timeout must retire the connection and signal a retry")
+	}
+	if ticket, err := s.uploads.Get(id, "alice"); err != nil || ticket.Offset != 0 {
+		t.Fatalf("timeout changed confirmed offset: %d, %v", ticket.Offset, err)
+	}
+	if w := resumableRequest(s, "PATCH", "/api/uploads/"+id, []byte("ab"), "alice", 0); w.Code != http.StatusOK || w.Header().Get("Connection") == "close" {
+		t.Fatalf("resume on fresh connection: %d %v", w.Code, w.Header())
+	}
 }

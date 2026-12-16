@@ -144,8 +144,13 @@ func (s *Server) appendChunk(w http.ResponseWriter, r *http.Request, uploads *re
 	controller := http.NewResponseController(w)
 	// 缩短单片占用接收锁的时间；弱网客户端可缩小分片后继续。
 	_ = controller.SetReadDeadline(time.Now().Add(30 * time.Second))
-	defer controller.SetReadDeadline(time.Time{})
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, resumable.ChunkSize))
+	// 读超时会取消整个 HTTP/1 连接的上下文。禁止代理复用，且不延长期限等待迟到的尾包。
+	if err != nil && r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	} else {
+		_ = controller.SetReadDeadline(time.Time{})
+	}
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
