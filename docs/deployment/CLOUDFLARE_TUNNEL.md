@@ -20,6 +20,7 @@
 | `stack-nest-{slug}`      | 正式静态文件   |
 | `stack-nest--{版本UUID}` | 保留版本预览   |
 | `stack-nest--app-{slug}` | Docker 应用    |
+| 已绑定的固定域名和动态前缀 | [Docker 应用](../usage/DOCKER_APPS.md#绑定域名) |
 | 其他 / 不存在的项目      | 404            |
 
 ## 缓存

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"stacknest/server/internal/appdomain"
 )
 
 type collector struct {
@@ -47,6 +49,17 @@ func (c *collector) record(line string, now time.Time) {
 		return
 	}
 	target, ok := c.routes[values[1]]
+	if !ok {
+		label, base, found := strings.Cut(values[1], ".")
+		if !found {
+			return
+		}
+		for _, key := range appdomain.Candidates(label) {
+			if target, ok = c.routes[key+"."+base]; ok {
+				break
+			}
+		}
+	}
 	if !ok {
 		return
 	}

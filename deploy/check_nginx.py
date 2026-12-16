@@ -28,6 +28,8 @@ class Backend(BaseHTTPRequestHandler):
     def do_GET(self):
         api = self.path.startswith("/api/")
         status = 401 if api and self.path != "/api/health" else 200
+        if self.headers.get("Host", "").startswith("unknown."):
+            status = 404
         body = json.dumps({
             "fixture": "isolated-backend",
             "host": self.headers.get("Host"),
@@ -110,6 +112,11 @@ def check_routes(port, context=None, cloudflare=False, ssh=False):
         expect("stack-nest-fixture.other.example.com", "/", 404)
         expect("unknown.example.com", "/", 404)
 
+    for label in ("ai", "ai-user-1"):
+        host = label + "." + suffix
+        info = json.loads(expect(host, "/path", 200)[2])
+        assert info["host"] == host
+    expect("ai.user." + suffix, "/", 404)
     app = "stack-nest--app-fixture." + suffix
     proxy = json.loads(expect(app, "/", 200, {"Upgrade": "websocket", "Connection": "upgrade"})[2])
     assert proxy["host"] == app and proxy["upgrade"] == "websocket"

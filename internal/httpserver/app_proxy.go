@@ -35,21 +35,36 @@ func readAppJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 func (s *Server) appBoundary(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _ := splitHost(r.Host)
-		if !strings.HasPrefix(host, containerapp.HostPrefix) {
-			next.ServeHTTP(w, r)
-			return
+		host = strings.TrimSuffix(host, ".")
+		label, base, found := strings.Cut(host, ".")
+		public := strings.ToLower(s.config.BaseDomain)
+		knownBase := found && (base == "localhost" || public != "" && base == public)
+		canonical := strings.HasPrefix(label, containerapp.HostPrefix)
+		if !canonical {
+			admin := s.config.AdminDomain
+			if admin == "" && public != "" {
+				admin = "stack-nest." + public
+			}
+			if strings.EqualFold(host, admin) || isLoopbackHost(host) || s.isVersionHost(host) || previewSlug(host) != "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !knownBase && !strings.HasSuffix(host, ".localhost") && (public == "" || !strings.HasSuffix(host, "."+public)) {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
-		base := "localhost"
-		if s.config.BaseDomain != "" && strings.HasSuffix(host, "."+s.config.BaseDomain) {
-			base = s.config.BaseDomain
-		}
-		suffix := "." + base
-		if !strings.HasSuffix(host, suffix) || s.config.Apps == nil {
+		if !knownBase || s.config.Apps == nil {
 			http.NotFound(w, r)
 			return
 		}
-		slug := strings.TrimSuffix(strings.TrimPrefix(host, containerapp.HostPrefix), suffix)
-		value, err := s.config.Apps.Resolve(r.Context(), slug)
+		var value containerapp.Route
+		var err error
+		if canonical {
+			value, err = s.config.Apps.Resolve(r.Context(), strings.TrimPrefix(label, containerapp.HostPrefix))
+		} else {
+			value, err = s.config.Apps.ResolveDomain(r.Context(), label, s.adminLabel())
+		}
 		if errors.Is(err, containerapp.ErrNotFound) {
 			http.NotFound(w, r)
 			return

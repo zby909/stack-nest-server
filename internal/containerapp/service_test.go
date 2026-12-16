@@ -84,6 +84,7 @@ func TestSecretsBindIdentity(t *testing.T) {
 }
 
 type testStore struct {
+	DomainStore
 	value     App
 	completed App
 	result    Result

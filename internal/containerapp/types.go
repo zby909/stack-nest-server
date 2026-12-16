@@ -161,6 +161,7 @@ type Runtime interface {
 
 // Store 定义队列与所有权的持久化边界。
 type Store interface {
+	DomainStore
 	AppLimits(context.Context) (LimitsView, error)
 	UpdateAppLimits(context.Context, LimitsUpdate) (LimitsView, error)
 	AppDeployments(context.Context, string) ([]Deployment, error)

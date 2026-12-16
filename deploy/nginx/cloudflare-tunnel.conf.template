@@ -12,12 +12,14 @@ map $http_cf_connecting_ip $stacknest_tunnel_client_ip {
 # 正式静态站点沿用原公网入口的只读目录；版本预览和 Docker 应用交给 Go。
 # 主机名前缀必须占据一个完整标签，拒绝伪造的多级子域名。
 map $host $stacknest_tunnel_host_domain {
-    "~^stack-nest-[a-z0-9-]+\.(?<stacknest_tunnel_domain_suffix>.+)$" $stacknest_tunnel_domain_suffix;
+    "~^[a-z0-9-]+\.(?<stacknest_tunnel_domain_suffix>.+)$" $stacknest_tunnel_domain_suffix;
     default "";
 }
 
 map $host $stacknest_tunnel_dynamic_site {
     "~^stack-nest--[0-9a-f-]+\." 1;
+    # 额外一级域名由后端按绑定表解析，未绑定时返回 404。
+    "~^(?!stack-nest-)[a-z0-9-]+\." 1;
     "~^stack-nest--app-[a-z0-9-]+\." 1;
     default 0;
 }

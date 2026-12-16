@@ -15,6 +15,8 @@ map $http_upgrade $stacknest_connection {
 # 双连字符命名空间不与合法项目 slug 冲突，版本由 Go 按数据库保留状态解析。
 map $host $stacknest_dynamic_site {
     "~^stack-nest--[0-9a-f-]+\." 1;
+    # 额外一级域名由后端按绑定表解析，未绑定时返回 404。
+    "~^(?!stack-nest-)[a-z0-9-]+\." 1;
     "~^stack-nest--app-[a-z0-9-]+\." 1;
     default 0;
 }
@@ -46,7 +48,7 @@ real_ip_header CF-Connecting-IP;
 
 # 严格匹配单级项目域名，避免多级未知主机误用已有静态目录。
 map $host $stacknest_host_domain {
-    "~^stack-nest-[a-z0-9-]+\.(?<stacknest_domain_suffix>.+)$" $stacknest_domain_suffix;
+    "~^[a-z0-9-]+\.(?<stacknest_domain_suffix>.+)$" $stacknest_domain_suffix;
     default "";
 }
 

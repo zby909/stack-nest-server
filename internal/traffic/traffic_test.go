@@ -89,3 +89,16 @@ func TestCollectorPersists(t *testing.T) {
 		}
 	}
 }
+
+// TestDomainCounts 验证租户地址按应用归集，未绑定域名和其他层级不计入。
+func TestDomainCounts(t *testing.T) {
+	now := time.Now().UTC()
+	target := Target{"app:id", now.Add(-time.Minute)}
+	c := collector{routes: Targets{"ai.example.org": target, "ai-*.example.org": target}, state: snapshot{Days: map[string]map[string]Counts{}}}
+	for _, h := range []string{"ai.example.org", "ai-user-1.example.org", "ai-1.example.org", "ai--x.example.org", "ai-2.other.example.org", "ai-2.net"} {
+		c.record(fmt.Sprintf("stacknest: sn1 %d.000 %s 200 1", now.Unix(), h), now)
+	}
+	if count := c.state.Days[now.Format(time.DateOnly)][target.ID].Requests; count != 3 {
+		t.Fatal(count)
+	}
+}

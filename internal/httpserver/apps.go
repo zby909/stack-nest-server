@@ -28,18 +28,21 @@ func (s *Server) appsReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// appDomainSuffix 地址展示和默认入口共用相同的基础域名与 SSH 转发端口。
+func (s *Server) appDomainSuffix(r *http.Request) string {
+	if s.config.BaseDomain != "" && !isLoopbackHost(r.Host) {
+		return s.config.BaseDomain
+	}
+	_, port := splitHost(r.Host)
+	if port != "" {
+		return net.JoinHostPort("localhost", port)
+	}
+	return "localhost"
+}
+
 // appURL 使用不与静态 slug 冲突的命名空间，同时支持 SSH 隧道。
 func (s *Server) appURL(r *http.Request, slug string) string {
-	base, port := s.config.BaseDomain, ""
-	if base == "" || isLoopbackHost(r.Host) {
-		base = "localhost"
-		_, port = splitHost(r.Host)
-	}
-	host := containerapp.HostPrefix + slug + "." + base
-	if port != "" {
-		host = net.JoinHostPort(host, port)
-	}
-	return requestScheme(r) + "://" + host + "/"
+	return requestScheme(r) + "://" + containerapp.HostPrefix + slug + "." + s.appDomainSuffix(r) + "/"
 }
 
 // appResponse 填充应用域名和实时容器状态，不输出完整 Docker 配置。

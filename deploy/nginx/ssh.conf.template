@@ -45,7 +45,7 @@ server {
 # 预览域名由浏览器解析到回环地址，复用 SSH 本地端口并隔离管理会话。
 server {
     listen 82;
-    server_name ~^stack-nest-[a-z0-9-]+\.localhost$;
+    server_name ~^[a-z0-9-]+\.localhost$;
     client_max_body_size 91m;
     location / {
         proxy_pass http://stacknest_backend;

@@ -3,6 +3,52 @@ info:
   title: StackNest Docker 部署记录与镜像空间
   version: 1.0.0
 paths:
+  /api/apps/{id}/domains:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      description: 查看可管理应用的额外域名，默认域名仍由 app.url 提供。
+      responses:
+        '200':
+          description: 应用域名
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [domains, canManage, suffix]
+                properties:
+                  domains: {type: array, items: {$ref: '#/components/schemas/Domain'}}
+                  canManage: {type: boolean}
+                  suffix: {type: string, example: example.org}
+        '404': {description: 应用不存在或不可见}
+    post:
+      description: 超级管理员绑定固定标签或动态前缀。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pattern]
+              additionalProperties: false
+              properties:
+                pattern: {type: string, maxLength: 63, example: "ai-*"}
+      responses:
+        '200': {description: 新绑定, content: {application/json: {schema: {$ref: '#/components/schemas/Domain'}}}}
+        '400': {description: 格式无效或保留域名}
+        '403': {description: 权限不足}
+        '404': {description: 应用不存在}
+        '409': {description: 域名重叠或应用正在删除}
+  /api/apps/{id}/domains/{bindingId}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: bindingId, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      description: 超级管理员解除指定绑定，默认域名不受影响。
+      responses:
+        '200': {description: 已移除, content: {application/json: {schema: {$ref: '#/components/schemas/Domain'}}}}
+        '403': {description: 权限不足}
+        '404': {description: 应用或绑定不存在}
   /api/app-image-uploads:
     post:
       description: 创建或恢复当前用户的 docker save 镜像包上传。更新时同时绑定 appId。分片全部传完后，在创建或更新应用时传 imageUploadId 入队。
@@ -114,6 +160,12 @@ paths:
         '503': {description: 无法完成镜像引用检查}
 components:
   schemas:
+    Domain:
+      type: object
+      required: [id, pattern]
+      properties:
+        id: {type: string, format: uuid}
+        pattern: {type: string, example: "ai-*"}
     Deployment:
       type: object
       required: [generation, image, actorEmail, source, status, queuedAt]

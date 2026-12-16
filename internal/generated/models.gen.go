@@ -14,6 +14,7 @@ const (
 	ActivityEventActionAppCancel      ActivityEventAction = "app-cancel"
 	ActivityEventActionAppDelete      ActivityEventAction = "app-delete"
 	ActivityEventActionAppDeploy      ActivityEventAction = "app-deploy"
+	ActivityEventActionAppDomain      ActivityEventAction = "app-domain"
 	ActivityEventActionAppImageDelete ActivityEventAction = "app-image-delete"
 	ActivityEventActionAppLimits      ActivityEventAction = "app-limits"
 	ActivityEventActionAppRestart     ActivityEventAction = "app-restart"
@@ -49,6 +50,8 @@ func (e ActivityEventAction) Valid() bool {
 	case ActivityEventActionAppDelete:
 		return true
 	case ActivityEventActionAppDeploy:
+		return true
+	case ActivityEventActionAppDomain:
 		return true
 	case ActivityEventActionAppImageDelete:
 		return true
