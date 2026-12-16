@@ -12,13 +12,13 @@ description: "使用 StackNest 部署静态网站，或为已创建的 Docker �
 - HTML / HTM / ZIP / RAR、静态构建产物：读 [静态站点](references/static.md)。默认生成预览；用户明确要求上线时发布该次确切版本，不重复确认。
 - Docker 空应用首次部署、本地打包上传、更新镜像或查询状态时读 [Docker 应用](references/docker.md)。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
 - 仅配置客户端：验证连接和绑定目标后结束，不上传或部署。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别；两个都拒绝认证时修复凭据，不猜目标。
-- 用户要求更新本 Skill 时，将官方仓库的 `skills/stacknest-deploy/` 同步到当前安装目录，保留本机已有的 `references/local-config.md`。[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)
+- 用户要求更新本 Skill 时，从[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)同步到当前安装目录，保留已有的 `references/local-config.md`（含平台预填地址和私有配置）。
 
 ## 连接与本机配置
 
-1. 读取 [本机配置](references/local-config.md)。优先使用本次指定信息、用户项目的明确配置，再用私有默认值。依次检查已配置的 CLI、PATH 和下方用户级默认位置；复用兼容工具，不遍历电脑和其他项目寻找凭据。
+1. 读取 [本机配置](references/local-config.md)。依次使用本次指定的地址、项目配置或 `STACKNEST_URL`、已绑定的管理端、平台预填的默认管理端。有地址就不再询问。不同管理端之间不复用 Token；地址与凭据绑定冲突时先停止核对。依次检查已配置的 CLI、PATH 和下方默认位置，不遍历其他项目寻找凭据。
 2. 用 `version`、`--help` 检查 CLI 和平台兼容性。静态上传需 `v1.0.0-rc.2+`，替换草稿需 `v1.0.0-rc.4+`，Docker 仓库部署需 `v1.0.0-rc.10+`，本地镜像包部署需 `v1.5.0+`。工具缺失或版本过低时按下方步骤安装兼容版本。
-3. 只合并询问仍缺少的管理端地址和对应 Token 文件路径。CLI 缺失时按下方规则安装，无需用户提供安装路径。已有 `STACKNEST_URL`、`STACKNEST_DEPLOY_TOKEN` 可直接使用，不打印凭据值。**不用索要项目名称或 slug**；目标由 Token 查询识别。
+3. 已有对应的 `STACKNEST_DEPLOY_TOKEN` 时直接使用，不打印凭据值。只询问仍缺少的 Token 文件路径或管理端地址。CLI 缺失时按下方规则安装。**不用索要项目名称或 slug**；目标由 Token 查询识别。
 4. 静态执行 `status`，读取 `id / slug / siteUrl`；Docker 执行 `app status`，读取 `appId / slug / url`。展示识别结果即可；只有与用户明确目标或保存的身份不符、或多个凭据无法选择时才澄清。Token 只绑定一个已有资源，静态和应用凭据不能混用。
 5. 配置验证后，在私有安装副本的 `references/local-config.md` 或用户指定私有位置，记录 CLI 路径、URL、资源类型、ID、slug、访问地址和 Token 文件路径。保留其他资源记录，不保存 Token 原文。受 Git 跟踪的模板不写本机配置；没有可写私有位置或用户要求仅本次使用时不保存，也不阻断已授权操作。
 

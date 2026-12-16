@@ -11,7 +11,7 @@ import (
 
 // TestArchive 验证实际分发包可解压、路径稳定且只含通用说明及完整许可证。
 func TestArchive(t *testing.T) {
-	data, err := Archive()
+	data, err := NewBundle("")()
 	if err != nil {
 		t.Fatal(err)
 	}

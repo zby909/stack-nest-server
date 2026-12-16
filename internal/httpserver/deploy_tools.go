@@ -6,12 +6,11 @@ import (
 	"time"
 
 	"stacknest/server/internal/generated"
-	"stacknest/server/skills"
 )
 
-// DownloadDeploySkill 提供随平台编译的通用 Skill，登录校验由管理接口边界负责。
+// DownloadDeploySkill 提供预填本实例管理地址的 Skill，登录校验由管理接口边界负责。
 func (s *Server) DownloadDeploySkill(w http.ResponseWriter, r *http.Request) {
-	archive, err := skills.Archive()
+	archive, err := s.deploySkill()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "Skill 下载包暂时不可用"})
 		return

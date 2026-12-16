@@ -12,7 +12,7 @@ paths:
   /api/deploy-tools/skill:
     get:
       security: [{ SecureSessionCookie: [] }, { SessionCookie: [] }]
-      summary: Download the generic deployment Skill bundled with this platform version
+      summary: Download the deployment Skill with the configured management URL when available
       description: Contains public instructions and license files only. No instance settings, project data or credentials.
       responses:
         '200':

@@ -12,7 +12,11 @@ func TestInvitationLoginURL(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("STACKNEST_ADMIN_DOMAIN", tt.domain)
 			t.Setenv("STACKNEST_INVITATION_LOGIN_URL", tt.override)
-			if got := Load().InvitationLoginURL; got != tt.want {
+			cfg := Load()
+			if cfg.AdminDomain != tt.domain {
+				t.Fatalf("admin domain = %q, want %q", cfg.AdminDomain, tt.domain)
+			}
+			if got := cfg.InvitationLoginURL; got != tt.want {
 				t.Fatalf("login URL = %q, want %q", got, tt.want)
 			}
 		})

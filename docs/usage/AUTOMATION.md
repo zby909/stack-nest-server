@@ -106,7 +106,9 @@ GitHub 托管 Runner 必须能访问管理端地址。模板不在 Pull Request 
 
 ## 让 AI 使用
 
-从 **项目详情 → 设置 → 自动部署 → 交给 AI 部署** 下载 [stacknest-deploy Skill](../../skills/stacknest-deploy/SKILL.md)，把整个目录放入 AI 工具的 Skill 目录后重载。复制页面上的部署说明给 AI，再提供上传文件和私有 Token 文件路径。
+从 **项目详情 → 设置 → 自动部署 → 交给 AI 部署** 下载 Skill，解压到 AI 工具的 Skill 目录后重载。告诉 AI 要上传的文件和私有 Token 文件路径即可。
+
+平台下载包按 `STACKNEST_ADMIN_DOMAIN` 预填 HTTPS 管理地址，不含 Token。未配置有效域名或使用 [GitHub 通用版](../../skills/stacknest-deploy/SKILL.md) 时，首次使用可直接复制页面上的部署说明。更新时保留 `references/local-config.md`。
 
 首次使用会补齐缺少的连接信息，也可让 AI 安装 CLI。项目由 Token 自动识别。默认先生成预览，确认发布时沿用该次预览的回执。
 

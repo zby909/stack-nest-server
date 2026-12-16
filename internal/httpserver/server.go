@@ -20,6 +20,7 @@ import (
 	"stacknest/server/internal/storage"
 	"stacknest/server/internal/systeminfo"
 	"stacknest/server/internal/traffic"
+	"stacknest/server/skills"
 )
 
 // Config 定义 HTTP Server 所需配置。
@@ -32,6 +33,7 @@ type Config struct {
 	Addr                string
 	WebDir              string
 	SitesDir            string
+	AdminDomain         string
 	BaseDomain          string
 	BackupStatusFile    string
 	InvitationLoginURL  string
@@ -66,6 +68,7 @@ type ProjectService interface {
 
 // Server 是 StackNest 的 HTTP 传输层。
 type Server struct {
+	deploySkill  func() ([]byte, error)
 	uploads      *resumable.Store
 	imageUploads *resumable.Store
 	chunkMu      sync.Mutex
@@ -94,6 +97,7 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 		config.ReadSystem = systeminfo.Read
 	}
 	server := &Server{
+		deploySkill:  skills.NewBundle(config.AdminDomain),
 		uploads:      resumable.New(config.Storage, config.MaxUploadSize),
 		imageUploads: resumable.NewImages(config.Storage, containerapp.MaxImageBytes),
 		config:       config,

@@ -156,6 +156,7 @@ func run() error {
 		Addr:               cfg.Addr,
 		WebDir:             cfg.WebDir,
 		SitesDir:           cfg.SitesDir(),
+		AdminDomain:        cfg.AdminDomain,
 		BaseDomain:         cfg.BaseDomain,
 		BackupStatusFile:   cfg.BackupStatusFile,
 		InvitationLoginURL: cfg.InvitationLoginURL,

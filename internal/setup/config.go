@@ -10,13 +10,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"stacknest/server/internal/auth"
+	"stacknest/server/internal/config"
 )
 
 // Settings 只包含首次安装需要用户提供的选项。
@@ -26,27 +26,12 @@ type Settings struct {
 	SMTPPort                            int
 }
 
-var hostnameLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-
-// validHostname 限制域名为可直接用于 DNS 和 Nginx 配置的 ASCII 主机名。
-func validHostname(value string) bool {
-	if len(value) > 253 || value == "" {
-		return false
-	}
-	for _, label := range strings.Split(value, ".") {
-		if !hostnameLabel.MatchString(label) {
-			return false
-		}
-	}
-	return true
-}
-
 // Validate 与正式邮件服务共用邮箱校验，拒绝可破坏配置格式的控制字符。
 func (s Settings) Validate() error {
-	if !validHostname(s.BaseDomain) || !strings.Contains(s.BaseDomain, ".") || net.ParseIP(s.BaseDomain) != nil {
+	if !config.ValidHostname(s.BaseDomain) || !strings.Contains(s.BaseDomain, ".") || net.ParseIP(s.BaseDomain) != nil {
 		return errors.New("项目基础域名无效，请填写 example.com 形式的域名")
 	}
-	if !validHostname(s.AdminDomain) || !strings.HasSuffix(s.AdminDomain, "."+s.BaseDomain) {
+	if !config.ValidHostname(s.AdminDomain) || !strings.HasSuffix(s.AdminDomain, "."+s.BaseDomain) {
 		return errors.New("管理域名须为项目基础域名下的子域名")
 	}
 	label := strings.TrimSuffix(s.AdminDomain, "."+s.BaseDomain)
@@ -59,7 +44,7 @@ func (s Settings) Validate() error {
 	if _, err := auth.NormalizeEmail(s.SMTPUser); err != nil {
 		return errors.New("SMTP 发件邮箱格式无效")
 	}
-	if !validHostname(s.SMTPHost) || s.SMTPPort < 1 || s.SMTPPort > 65535 {
+	if !config.ValidHostname(s.SMTPHost) || s.SMTPPort < 1 || s.SMTPPort > 65535 {
 		return errors.New("SMTP 主机或端口无效")
 	}
 	if strings.TrimSpace(s.SMTPPassword) == "" || len(s.SMTPPassword) > 4096 || !utf8.ValidString(s.SMTPPassword) || strings.ContainsFunc(s.SMTPPassword, unicode.IsControl) {
