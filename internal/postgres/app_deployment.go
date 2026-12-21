@@ -21,16 +21,20 @@ func appDeploymentGrant(ctx context.Context, tx *sql.Tx, grant deploytoken.Grant
 	return err
 }
 
-// SaveAppImage 原子保存镜像任务及有界回执，相同请求仅返回原代次，绝不重新部署。
+// SaveAppImage 在实例锁事务内原子校验凭据、所有者角色、配额与回执，相同请求仅返回原代次。
 func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant deploytoken.Grant, input containerapp.ImageUpdate) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	if err = lockAppBudget(ctx, tx); err != nil {
+		return 0, err
+	}
 	var generation int64
 	var owner, status string
-	err = tx.QueryRowContext(ctx, "SELECT generation,owner_user_id,status FROM container_apps WHERE id=$1 FOR UPDATE", grant.AppID).Scan(&generation, &owner, &status)
+	var oldMemory int
+	err = tx.QueryRowContext(ctx, "SELECT generation,owner_user_id,status,memory_mib FROM container_apps WHERE id=$1 FOR UPDATE", grant.AppID).Scan(&generation, &owner, &status, &oldMemory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, containerapp.ErrNotFound
 	}
@@ -42,6 +46,13 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 		return 0, deploytoken.ErrInvalid
 	}
 	if err = appDeploymentGrant(ctx, tx, grant, owner); err != nil {
+		return 0, err
+	}
+	var ownerRole string
+	if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", owner).Scan(&ownerRole); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, deploytoken.ErrInvalid
+		}
 		return 0, err
 	}
 	var requestID, tokenID, image string
@@ -61,6 +72,13 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 	}
 	if status == "pending" || status == "deploying" {
 		return 0, containerapp.ErrBusy
+	}
+	reservedMemory := oldMemory
+	if a.MemoryMiB > reservedMemory {
+		reservedMemory = a.MemoryMiB
+	}
+	if err = checkAppQuota(ctx, tx, owner, ownerRole, grant.User.ID, false, oldMemory, reservedMemory); err != nil {
+		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE container_apps SET sealed=$2,generation=generation+1,action='deploy',status='pending',error='',actor_id=$3,actor_email=$4,updated_at=now() WHERE id=$1`, a.ID, a.Sealed, grant.User.ID, grant.User.Email)
 	if err != nil {

@@ -169,6 +169,9 @@ type AppDetail struct {
 	// Progress 当前代次的瞬时快照，刷新页面仍可查询；运行器重启后由持久化队列重试，历史快照不作为日志保存
 	Progress *AppProgress `json:"progress,omitempty"`
 	Runtime  *AppRuntime  `json:"runtime,omitempty"`
+
+	// UserLimits 普通用户自己的 Docker 应用配额和当前预留；管理员和超管省略，不返回他人或宿主资源信息
+	UserLimits *PersonalAppLimits `json:"userLimits,omitempty"`
 }
 
 // AppDiskArea 用量缺失表示未知；XFS 使用实际分配块，docker-estimate 是逻辑文件大小估计，不能当作硬配额计量
@@ -248,6 +251,9 @@ type AppList struct {
 		MaxMemoryMiB   int `json:"maxMemoryMiB"`
 		TotalMemoryMiB int `json:"totalMemoryMiB"`
 	} `json:"limits"`
+
+	// UserLimits 普通用户自己的 Docker 应用配额和当前预留；管理员和超管省略，不返回他人或宿主资源信息
+	UserLimits *PersonalAppLimits `json:"userLimits,omitempty"`
 }
 
 // AppProgress 当前代次的瞬时快照，刷新页面仍可查询；运行器重启后由持久化队列重试，历史快照不作为日志保存

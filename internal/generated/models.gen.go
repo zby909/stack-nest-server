@@ -554,6 +554,15 @@ type HealthResponseStatus string
 // InvitationStatus sent 仅表示 SMTP 已接受，不保证进入收件箱；failed 时邮箱仍已添加，发送结果未能确认
 type InvitationStatus string
 
+// PersonalAppLimits 普通用户自己的 Docker 应用配额和当前预留；管理员和超管省略，不返回他人或宿主资源信息
+type PersonalAppLimits struct {
+	Customized        bool `json:"customized"`
+	MaxApps           int  `json:"maxApps"`
+	ReservedMemoryMiB int  `json:"reservedMemoryMiB"`
+	TotalMemoryMiB    int  `json:"totalMemoryMiB"`
+	UsedApps          int  `json:"usedApps"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	CreatedAt time.Time `json:"createdAt"`

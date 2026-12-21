@@ -8,6 +8,12 @@ import (
 
 const limitsColumns = `max_apps,total_memory_mib,revision,(SELECT count(*) FROM container_apps),(SELECT COALESCE(sum(memory_mib),0) FROM container_apps)`
 
+// lockAppBudget 获取实例级应用配额事务锁，串行化预算修改、应用写入和账号删除转交。
+func lockAppBudget(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(714581130)")
+	return err
+}
+
 // scanAppLimits 使用同一数据库快照读取预算和所有应用的预留资源。
 func scanAppLimits(row interface{ Scan(...any) error }) (containerapp.LimitsView, error) {
 	var view containerapp.LimitsView
@@ -30,7 +36,7 @@ func (s *Store) UpdateAppLimits(ctx context.Context, input containerapp.LimitsUp
 		return containerapp.LimitsView{}, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(714581130)"); err != nil {
+	if err = lockAppBudget(ctx, tx); err != nil {
 		return containerapp.LimitsView{}, err
 	}
 	view, err := scanAppLimits(tx.QueryRowContext(ctx, "SELECT "+limitsColumns+" FROM app_limits WHERE id=1 FOR UPDATE"))

@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: StackNest 实例资源配置
+  title: StackNest 实例及用户应用资源配置
   version: 1.0.0
 paths:
   /api/apps/limits:
@@ -39,6 +39,56 @@ paths:
         '403': { description: 角色或同源校验失败 }
         '409': { description: 版本已变化、已有应用占用或队列执行中 }
         '503': { description: 运行器不可用 }
+  /api/users/app-limits:
+    get:
+      description: 仅超管可查询全部账号的 Docker 应用个人预算和已预留资源。普通用户默认 3 个应用、1024 MiB，管理员和超管仅受实例预算限制。
+      responses:
+        '200':
+          description: 全部用户配额及默认基准
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserLimitsList' }
+        '401': { description: 未登录 }
+        '403': { description: 仅超管 }
+        '503': { description: 当前环境未启用 Docker 应用 }
+  /api/users/{id}/app-limits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      description: 仅超管可查询单个用户的 Docker 应用预算和已预留资源。
+      responses:
+        '200':
+          description: 单个用户的预算状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserLimitsView' }
+        '400': { description: 用户编号无效 }
+        '401': { description: 未登录 }
+        '403': { description: 仅超管 }
+        '404': { description: 用户不存在 }
+        '503': { description: 当前环境未启用 Docker 应用 }
+    put:
+      description: 仅超管可覆盖或恢复普通用户的 Docker 应用预算。个人配额不提前占用实例总预算，且自定义值不得低于该用户当前已预留的应用数或内存；恢复默认后若已超额，已有应用不受影响，仅阻止继续超额增加。与应用写入共用实例事务锁并校验 expectedRevision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserLimitsUpdate' }
+      responses:
+        '200':
+          description: 已保存或已恢复默认
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserLimitsView' }
+        '400': { description: 非法字段、越界值、非法用户 ID 或参数组合冲突 }
+        '401': { description: 未登录 }
+        '403': { description: 角色或同源校验失败 }
+        '404': { description: 用户不存在 }
+        '409': { description: 版本已变化、自定义预算低于已用量或目标为管理员/超管 }
+        '503': { description: 当前环境未启用 Docker 应用 }
 components:
   schemas:
     Limits:
@@ -57,3 +107,34 @@ components:
             usedApps: { type: integer, minimum: 0 }
             allocatedMemoryMiB: { type: integer, minimum: 0 }
             maxTotalMemoryMiB: { type: integer, minimum: 64 }
+    UserLimitsView:
+      type: object
+      required: [userId, email, role, enforced, customized, usedApps, allocatedMemoryMiB, revision]
+      properties:
+        userId: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { type: string, enum: [superadmin, admin, user] }
+        enforced: { type: boolean, description: 普通用户为 true；管理员和超管为 false，仅受实例预算限制 }
+        customized: { type: boolean, description: 仅在 enforced 为 true 且设置了自定义覆盖时为 true }
+        maxApps: { type: integer, minimum: 1, maximum: 100, description: 生效的应用数上限，管理员和超管省略 }
+        totalMemoryMiB: { type: integer, minimum: 64, maximum: 131072, description: 生效的内存总预算，管理员和超管省略 }
+        usedApps: { type: integer, minimum: 0, description: 该用户当前已预留应用数（含已停止、失败和空应用） }
+        allocatedMemoryMiB: { type: integer, minimum: 0, description: 该用户当前已预留内存总和（MiB） }
+        revision: { type: integer, format: int64, minimum: 0, description: 单调递增的乐观锁版本号，未自定义过时为 0 }
+    UserLimitsList:
+      type: object
+      required: [defaults, users]
+      properties:
+        defaults: { $ref: '#/components/schemas/Limits' }
+        users:
+          type: array
+          items: { $ref: '#/components/schemas/UserLimitsView' }
+    UserLimitsUpdate:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        useDefault: { type: boolean, default: false, description: 设为 true 时清除自定义覆盖并恢复默认配额，不能与 maxApps / totalMemoryMiB 同传 }
+        maxApps: { type: integer, minimum: 1, maximum: 100 }
+        totalMemoryMiB: { type: integer, minimum: 64, maximum: 131072 }
+        expectedRevision: { type: integer, format: int64, minimum: 0 }

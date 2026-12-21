@@ -164,6 +164,10 @@ type Store interface {
 	DomainStore
 	AppLimits(context.Context) (LimitsView, error)
 	UpdateAppLimits(context.Context, LimitsUpdate) (LimitsView, error)
+	PersonalAppLimits(context.Context, string) (*PersonalLimits, error)
+	ListUserAppLimits(context.Context, string) ([]UserLimitsView, error)
+	UserAppLimits(context.Context, string, string) (UserLimitsView, error)
+	UpdateUserAppLimits(context.Context, UserLimitsUpdate) (UserLimitsView, error)
 	AppDeployments(context.Context, string) ([]Deployment, error)
 	AppImageHistory(context.Context) (map[string][]Deployment, error)
 	Apps(context.Context, Actor) ([]App, error)

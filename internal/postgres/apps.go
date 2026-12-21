@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"stacknest/server/internal/auth"
 	"stacknest/server/internal/containerapp"
 )
 
@@ -55,25 +56,31 @@ func (s *Store) AppRoute(ctx context.Context, slug string) (containerapp.Route, 
 	return target, err
 }
 
-// SaveApp 在同一事务内验证用户、乐观版本和全局配额。
+// SaveApp 在同一事务内验证操作者、真实所有者角色、乐观版本、个人预算和实例硬上限。
 func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor containerapp.Actor, create bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(714581130)"); err != nil {
+	if err = lockAppBudget(ctx, tx); err != nil {
 		return err
 	}
-	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT true FROM auth_users WHERE id=$1 FOR KEY SHARE", actor.ID).Scan(&exists); err != nil {
-		return containerapp.ErrNotFound
+	var actorRole string
+	if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", actor.ID).Scan(&actorRole); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return containerapp.ErrNotFound
+		}
+		return err
 	}
+	canManageAll := actor.Admin && auth.IsAdmin(actorRole)
+	ownerID, ownerRole := actor.ID, actorRole
 	oldMemory := 0
+	var activeSealed string
 	if !create {
 		var generation int64
 		var status string
-		if err = tx.QueryRowContext(ctx, "SELECT generation,status,memory_mib FROM container_apps WHERE id=$1 AND ($2 OR owner_user_id=$3) FOR UPDATE", a.ID, actor.Admin, actor.ID).Scan(&generation, &status, &oldMemory); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT owner_user_id,generation,status,memory_mib,active_sealed FROM container_apps WHERE id=$1 AND ($2 OR owner_user_id=$3) FOR UPDATE", a.ID, canManageAll, actor.ID).Scan(&ownerID, &generation, &status, &oldMemory, &activeSealed); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return containerapp.ErrNotFound
 			}
@@ -82,21 +89,21 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 		if status == "pending" || status == "deploying" || generation != a.Generation || a.Status == "empty" && status != "empty" {
 			return containerapp.ErrBusy
 		}
+		if ownerID != actor.ID {
+			if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", ownerID).Scan(&ownerRole); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return containerapp.ErrNotFound
+				}
+				return err
+			}
+		}
 	}
 	// 更新期间保留旧版与候选版中较大的额度，失败恢复不会占用别人的预算。
-	if !create && a.MemoryMiB < oldMemory && a.ActiveSealed != "" {
+	if !create && a.MemoryMiB < oldMemory && activeSealed != "" {
 		a.MemoryMiB = oldMemory
 	}
-	limits, err := transactionLimits(ctx, tx)
-	if err != nil {
+	if err = checkAppQuota(ctx, tx, ownerID, ownerRole, actor.ID, create, oldMemory, a.MemoryMiB); err != nil {
 		return err
-	}
-	var count, memory int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(memory_mib),0) FROM container_apps").Scan(&count, &memory); err != nil {
-		return err
-	}
-	if create && count >= limits.MaxApps || memory-oldMemory+a.MemoryMiB > limits.TotalMemoryMiB {
-		return containerapp.ErrQuota
 	}
 	status, action := "pending", "deploy"
 	if a.Status == "empty" {
@@ -123,20 +130,45 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 	return tx.Commit()
 }
 
-// QueueApp 在身份与版本未变化时提交生命周期操作。
+// QueueApp 在实例锁事务内复核身份、角色与版本并提交生命周期操作。
 func (s *Store) QueueApp(ctx context.Context, id string, actor containerapp.Actor, action string, generation int64) (containerapp.App, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE container_apps SET generation=generation+1,action=$4,status='pending',error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1 AND ($2 OR owner_user_id=$3) AND generation=$7 AND status NOT IN ('pending','deploying') AND (status<>'empty' OR $4='delete')`, id, actor.Admin, actor.ID, action, actor.ID, actor.Email, generation)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return containerapp.App{}, err
+	}
+	defer tx.Rollback()
+	if err = lockAppBudget(ctx, tx); err != nil {
+		return containerapp.App{}, err
+	}
+	var actorRole string
+	if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", actor.ID).Scan(&actorRole); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return containerapp.App{}, containerapp.ErrNotFound
+		}
+		return containerapp.App{}, err
+	}
+	canManageAll := actor.Admin && auth.IsAdmin(actorRole)
+	result, err := tx.ExecContext(ctx, `UPDATE container_apps SET generation=generation+1,action=$4,status='pending',error='',actor_id=$5,actor_email=$6,updated_at=now() WHERE id=$1 AND ($2 OR owner_user_id=$3) AND generation=$7 AND status NOT IN ('pending','deploying') AND (status<>'empty' OR $4='delete')`, id, canManageAll, actor.ID, action, actor.ID, actor.Email, generation)
 	if err != nil {
 		return containerapp.App{}, err
 	}
 	n, _ := result.RowsAffected()
 	if n == 0 {
-		if _, err = s.App(ctx, id, actor); err != nil {
+		var exists bool
+		err = tx.QueryRowContext(ctx, "SELECT true FROM container_apps WHERE id=$1 AND ($2 OR owner_user_id=$3)", id, canManageAll, actor.ID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return containerapp.App{}, containerapp.ErrNotFound
+		}
+		if err != nil {
 			return containerapp.App{}, err
 		}
 		return containerapp.App{}, containerapp.ErrBusy
 	}
-	return s.App(ctx, id, actor)
+	updated, err := scanApp(tx.QueryRowContext(ctx, "SELECT "+appColumns+" FROM container_apps a JOIN auth_users u ON u.id=a.owner_user_id WHERE a.id=$1", id))
+	if err != nil {
+		return containerapp.App{}, err
+	}
+	return updated, tx.Commit()
 }
 
 // RecoverApps 将进程中断的持久化任务重新排队；运行器按编号与代次幂等恢复。

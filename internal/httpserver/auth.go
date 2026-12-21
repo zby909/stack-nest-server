@@ -110,7 +110,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusUnauthorized, generated.ErrorResponse{Error: "请先登录"})
 				return
 			}
-			if path == "/api/apps/limits" && user.Role != auth.RoleSuperAdmin {
+			if (path == "/api/apps/limits" || path == "/api/users/app-limits" || strings.HasPrefix(path, "/api/users/") && strings.HasSuffix(path, "/app-limits")) && user.Role != auth.RoleSuperAdmin {
 				writeJSON(w, 403, generated.ErrorResponse{Error: "仅超级管理员可配置应用资源"})
 				return
 			}

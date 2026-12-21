@@ -54,14 +54,14 @@ func TestAppMemoryBudgetIntegration(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if _, err = db.Exec("INSERT INTO auth_users(id,email,role,created_at) VALUES($1,'memory-budget@example.com','user',now())", ownerID); err != nil {
+	if _, err = db.Exec("INSERT INTO auth_users(id,email,role,created_at) VALUES($1,'memory-budget@example.com','admin',now())", ownerID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.UpdateAppLimits(ctx, containerapp.LimitsUpdate{Limits: containerapp.Limits{MaxApps: 3, TotalMemoryMiB: 2048}, ExpectedRevision: limits.Revision}); err != nil {
 		t.Fatal(err)
 	}
 	apps := containerapp.New(store, appTestRuntime{}, "test-only-secret-with-at-least-thirty-two-bytes", storage.New(t.TempDir()), nil)
-	actor := containerapp.Actor{ID: ownerID, Email: "memory-budget@example.com"}
+	actor := containerapp.Actor{ID: ownerID, Email: "memory-budget@example.com", Admin: true}
 	for _, slug := range []string{"memory-one", "memory-two"} {
 		input := containerapp.Input{Name: slug, Slug: slug, Spec: containerapp.Spec{Image: "example/http:v1", Port: 3000, MemoryMiB: 1024, CPUs: 0.5}}
 		if _, err = apps.Save(ctx, "", actor, input, 0); err != nil {

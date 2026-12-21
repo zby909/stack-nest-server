@@ -98,7 +98,7 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	}
 	generation, err := s.store.SaveAppImage(ctx, a, grant, input)
 	if err != nil {
-		if file != nil && (errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) || errors.Is(err, ErrNotFound) || errors.Is(err, deploytoken.ErrInvalid)) {
+		if file != nil && (errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) || errors.Is(err, ErrQuota) || errors.Is(err, ErrNotFound) || errors.Is(err, deploytoken.ErrInvalid)) {
 			s.releaseArchive(input.Image)
 		}
 		return a, err

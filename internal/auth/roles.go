@@ -11,6 +11,9 @@ const RoleSuperAdmin = "superadmin"
 // IsAdmin 让超管继承项目、用户和服务器资源管理能力。
 func IsAdmin(role string) bool { return role == RoleAdmin || role == RoleSuperAdmin }
 
+// SuperAdminEmail 返回部署指定的超管邮箱，供数据库事务内复核超管权限。
+func (s *Service) SuperAdminEmail() string { return s.superAdminEmail }
+
 // CanManageSuperAdmins 将超管的授权和撤销保留给部署指定的账号。
 func (s *Service) CanManageSuperAdmins(actor User) bool {
 	return actor.ID != "" && actor.Role == RoleSuperAdmin && s.superAdminEmail != "" && actor.Email == s.superAdminEmail

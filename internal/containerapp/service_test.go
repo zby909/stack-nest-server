@@ -346,6 +346,81 @@ func (*testStore) UpdateAppLimits(_ context.Context, input LimitsUpdate) (Limits
 	return LimitsView{Limits: input.Limits, Revision: input.ExpectedRevision + 1}, nil
 }
 
+// PersonalAppLimits 模拟普通用户默认预算。
+func (*testStore) PersonalAppLimits(context.Context, string) (*PersonalLimits, error) {
+	defaults := DefaultUserLimits()
+	return &PersonalLimits{MaxApps: defaults.MaxApps, TotalMemoryMiB: defaults.TotalMemoryMiB}, nil
+}
+
+// ListUserAppLimits 模拟返回空用户配额列表。
+func (*testStore) ListUserAppLimits(context.Context, string) ([]UserLimitsView, error) {
+	return []UserLimitsView{}, nil
+}
+
+// UserAppLimits 模拟读取单用户配额。
+func (*testStore) UserAppLimits(_ context.Context, id, _ string) (UserLimitsView, error) {
+	defaults := DefaultUserLimits()
+	return UserLimitsView{UserID: id, Role: "user", Enforced: true, MaxApps: defaults.MaxApps, TotalMemoryMiB: defaults.TotalMemoryMiB}, nil
+}
+
+// UpdateUserAppLimits 模拟保存或恢复默认用户配额。
+func (*testStore) UpdateUserAppLimits(_ context.Context, input UserLimitsUpdate) (UserLimitsView, error) {
+	limits := input.Limits
+	if input.UseDefault {
+		limits = DefaultUserLimits()
+	}
+	return UserLimitsView{
+		UserID:         input.TargetUserID,
+		Role:           "user",
+		Enforced:       true,
+		Customized:     !input.UseDefault,
+		MaxApps:        limits.MaxApps,
+		TotalMemoryMiB: limits.TotalMemoryMiB,
+		Revision:       input.ExpectedRevision + 1,
+	}, nil
+}
+
+// TestUserLimitsValidation 验证用户默认预算、配额错误兼容性和基础参数校验。
+func TestUserLimitsValidation(t *testing.T) {
+	defaults := DefaultUserLimits()
+	if defaults.MaxApps != 3 || defaults.TotalMemoryMiB != 1024 {
+		t.Fatalf("unexpected default user limits: %+v", defaults)
+	}
+	for _, err := range []error{
+		UserAppCountQuotaError(true),
+		UserAppCountQuotaError(false),
+		UserMemoryQuotaError(true),
+		UserMemoryQuotaError(false),
+		InstanceQuotaError(),
+		UserLimitsBelowUsageError(),
+	} {
+		if !errors.Is(err, ErrQuota) || err.Error() == "" {
+			t.Fatalf("quota error lost ErrQuota compatibility: %v", err)
+		}
+	}
+	service := New(&testStore{}, &testRuntime{}, "thirty-two-byte-test-secret-only", storage.New(t.TempDir()), nil)
+	validID := "0c2d84bb-15a1-492b-938a-83282600c112"
+	if _, err := service.UpdateUserLimits(context.Background(), UserLimitsUpdate{TargetUserID: validID, Limits: defaults}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("missing actor accepted: %v", err)
+	}
+	for _, bad := range []UserLimitsUpdate{
+		{ActorID: validID, TargetUserID: "not-a-uuid", Limits: defaults},
+		{ActorID: validID, TargetUserID: validID, ExpectedRevision: -1, Limits: defaults},
+		{ActorID: validID, TargetUserID: validID, Limits: Limits{MaxApps: 0, TotalMemoryMiB: 1024}},
+		{ActorID: validID, TargetUserID: validID, Limits: Limits{MaxApps: 101, TotalMemoryMiB: 1024}},
+		{ActorID: validID, TargetUserID: validID, Limits: Limits{MaxApps: 3, TotalMemoryMiB: 63}},
+		{ActorID: validID, TargetUserID: validID, Limits: Limits{MaxApps: 3, TotalMemoryMiB: 131073}},
+	} {
+		if _, err := service.UpdateUserLimits(context.Background(), bad); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid user limits update accepted: %+v -> %v", bad, err)
+		}
+	}
+	updated, err := service.UpdateUserLimits(context.Background(), UserLimitsUpdate{ActorID: validID, TargetUserID: validID, UseDefault: true, ExpectedRevision: 1})
+	if err != nil || updated.Customized || updated.MaxApps != 3 || updated.TotalMemoryMiB != 1024 || updated.Revision != 2 {
+		t.Fatalf("reset to default failed: %+v %v", updated, err)
+	}
+}
+
 // TestLowerMemoryUpdateReleasesReservation 只在低内存候选成功后释放旧版预留额度，失败恢复仍有空间。
 func TestLowerMemoryUpdateReleasesReservation(t *testing.T) {
 	secret, id := "thirty-two-byte-test-secret-only", "0c2d84bb-15a1-492b-938a-83282600c112"

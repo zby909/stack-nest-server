@@ -65,12 +65,32 @@ func (s *Server) appResponse(r *http.Request, value containerapp.App) map[string
 	return response
 }
 
+// attachAppLimits 附加实例公开预算，并仅为普通用户附加其本人的配额与预留，不泄露他人或宿主信息。
+func (s *Server) attachAppLimits(ctx context.Context, actor containerapp.Actor, response map[string]any) error {
+	limits, err := s.config.Apps.Limits(ctx)
+	if err != nil {
+		return err
+	}
+	response["limits"] = map[string]int{"maxApps": limits.MaxApps, "totalMemoryMiB": limits.TotalMemoryMiB, "maxMemoryMiB": containerapp.MaxMemoryMiB}
+	if !actor.Admin && actor.ID != "" {
+		personal, err := s.config.Apps.PersonalLimits(ctx, actor.ID)
+		if err != nil {
+			return err
+		}
+		if personal != nil {
+			response["userLimits"] = personal
+		}
+	}
+	return nil
+}
+
 // ListApps 返回自己的应用；管理员可以查看全体，状态不可用时保留配置列表。
 func (s *Server) ListApps(w http.ResponseWriter, r *http.Request) {
 	if !s.appsReady(w) {
 		return
 	}
-	values, err := s.config.Apps.List(r.Context(), s.appActor(r))
+	actor := s.appActor(r)
+	values, err := s.config.Apps.List(r.Context(), actor)
 	if err != nil {
 		s.writeAppError(w, r, err)
 		return
@@ -85,13 +105,12 @@ func (s *Server) ListApps(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wait.Wait()
-	limits, err := s.config.Apps.Limits(r.Context())
-	if err != nil {
+	response := map[string]any{"apps": views, "available": s.config.Apps.Runtime().Health(r.Context()) == nil}
+	if err := s.attachAppLimits(r.Context(), actor, response); err != nil {
 		s.writeAppError(w, r, err)
 		return
 	}
-	available := s.config.Apps.Runtime().Health(r.Context()) == nil
-	writeJSON(w, 200, map[string]any{"apps": views, "available": available, "limits": map[string]int{"maxApps": limits.MaxApps, "totalMemoryMiB": limits.TotalMemoryMiB, "maxMemoryMiB": containerapp.MaxMemoryMiB}})
+	writeJSON(w, 200, response)
 }
 
 // CreateApp 提交持久化后台部署任务，浏览器断开不影响执行。
@@ -138,19 +157,18 @@ func (s *Server) GetApp(w http.ResponseWriter, r *http.Request, id string) {
 	if !s.appsReady(w) {
 		return
 	}
-	value, err := s.config.Apps.Get(r.Context(), id, s.appActor(r))
+	actor := s.appActor(r)
+	value, err := s.config.Apps.Get(r.Context(), id, actor)
 	if err != nil {
 		s.writeAppError(w, r, err)
 		return
 	}
 	response := s.appResponse(r, value)
-	limits, err := s.config.Apps.Limits(r.Context())
-	if err != nil {
+	response["available"] = s.config.Apps.Runtime().Health(r.Context()) == nil
+	if err := s.attachAppLimits(r.Context(), actor, response); err != nil {
 		s.writeAppError(w, r, err)
 		return
 	}
-	response["available"] = s.config.Apps.Runtime().Health(r.Context()) == nil
-	response["limits"] = map[string]int{"maxApps": limits.MaxApps, "totalMemoryMiB": limits.TotalMemoryMiB, "maxMemoryMiB": containerapp.MaxMemoryMiB}
 	writeJSON(w, 200, response)
 }
 

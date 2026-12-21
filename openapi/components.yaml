@@ -160,6 +160,16 @@ components:
         downloadedBytes: {type: integer, format: int64, minimum: 0}
         totalBytes: {type: integer, format: int64, minimum: 0, description: 当前已发现镜像层的下载总量，可能随新层发现变化，不是整个部署进度}
         updatedAt: {type: string, format: date-time}
+    PersonalAppLimits:
+      type: object
+      description: 普通用户自己的 Docker 应用配额和当前预留；管理员和超管省略，不返回他人或宿主资源信息
+      required: [maxApps, totalMemoryMiB, usedApps, reservedMemoryMiB, customized]
+      properties:
+        maxApps: {type: integer, minimum: 1, maximum: 100}
+        totalMemoryMiB: {type: integer, minimum: 64, maximum: 131072}
+        usedApps: {type: integer, minimum: 0}
+        reservedMemoryMiB: {type: integer, minimum: 0}
+        customized: {type: boolean}
     AppDetail:
       allOf:
         - {$ref: '#/components/schemas/AppView'}
@@ -174,6 +184,7 @@ components:
                 maxApps: {type: integer}
                 totalMemoryMiB: {type: integer}
                 maxMemoryMiB: {type: integer}
+            userLimits: {$ref: '#/components/schemas/PersonalAppLimits'}
     AppList:
       type: object
       required: [apps, available, limits]
@@ -187,6 +198,7 @@ components:
             maxApps: {type: integer}
             totalMemoryMiB: {type: integer}
             maxMemoryMiB: {type: integer}
+        userLimits: {$ref: '#/components/schemas/PersonalAppLimits'}
     UploadRequest:
       type: object
       additionalProperties: false

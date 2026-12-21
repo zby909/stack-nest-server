@@ -108,6 +108,9 @@ func (s *Store) DeleteUser(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("begin delete auth user: %w", err)
 	}
 	defer tx.Rollback()
+	if err := lockAppBudget(ctx, tx); err != nil {
+		return "", fmt.Errorf("lock app budget before delete user: %w", err)
+	}
 	var role, email string
 	err = tx.QueryRowContext(ctx, "SELECT role,email FROM auth_users WHERE id=$1 FOR UPDATE", id).Scan(&role, &email)
 	if errors.Is(err, sql.ErrNoRows) {

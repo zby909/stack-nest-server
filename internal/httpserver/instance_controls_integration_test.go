@@ -159,8 +159,8 @@ func TestInstanceControlsIntegration(t *testing.T) {
 	if out := call("PUT", "/api/apps/limits", `{"maxApps":5,"totalMemoryMiB":1024,"expectedRevision":1}`, superCookie, origin); out.Code != 409 {
 		t.Fatal("stale config overwritten")
 	}
-	// 第四个应用能成功，证明后台使用持久化预算而不是旧常量。
-	actor := containerapp.Actor{ID: owner.ID, Email: owner.Email}
+	// 管理员仅受实例预算限制，第四个应用能成功，证明后台使用持久化实例预算而不是旧常量。
+	actor := containerapp.Actor{ID: added.ID, Email: added.Email, Admin: true}
 	var first containerapp.App
 	for i := 0; i < 4; i++ {
 		value, err := apps.Save(ctx, "", actor, containerapp.Input{Name: "Quota", Slug: fmt.Sprintf("limits-%d", i), Spec: containerapp.Spec{Image: "example/http:v1", Port: 3000, MemoryMiB: 128, CPUs: 0.5}}, 0)
@@ -194,6 +194,10 @@ func TestInstanceControlsIntegration(t *testing.T) {
 		out := call("GET", "/api/apps", "", cookie, "")
 		if out.Code != 200 || !strings.Contains(out.Body.String(), `"totalMemoryMiB":1024`) || strings.Contains(out.Body.String(), "maxTotalMemoryMiB") || strings.Contains(out.Body.String(), "allocatedMemoryMiB") {
 			t.Fatal("summary leaked host information or ignored config")
+		}
+		hasPersonal := strings.Contains(out.Body.String(), `"userLimits"`)
+		if hasPersonal != (cookie == ownerCookie) {
+			t.Fatal("unexpected userLimits visibility", cookie == ownerCookie, out.Body.String())
 		}
 	}
 	// 并发的两个配置保存只有一个能使用同一版本成功。
