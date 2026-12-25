@@ -37,7 +37,7 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 		return Application{}, err
 	}
 	if !current.CanUploadImage {
-		return Application{}, errors.New("请使用空应用或镜像包应用的上传 Token，并确认服务端支持镜像包")
+		return Application{}, errors.New("当前应用或 Token 不支持 --file。请确认服务端支持上传并使用镜像包 Token；仓库 Token 只能用 --image 更新同一仓库")
 	}
 	if expected == 0 {
 		expected = current.Generation

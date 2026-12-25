@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +52,80 @@ func TestAppRetryKeepsRequestAndGeneration(t *testing.T) {
 	result, err := c.DeployApplication(context.Background(), "ghcr.io/owner/app:v2", 0, "")
 	if err != nil || result.Generation != 8 || gets != 1 || posts != 2 {
 		t.Fatal("retry", result, gets, posts, err)
+	}
+}
+
+// TestAppDeployRejectsArchiveTokenBeforeSubmit 确认空应用的镜像包凭据不会提交仓库镜像。
+func TestAppDeployRejectsArchiveTokenBeforeSubmit(t *testing.T) {
+	gets, posts := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets++
+			fmt.Fprint(w, `{"appId":"fixture","slug":"demo","generation":1,"status":"empty","canUploadImage":true}`)
+			return
+		}
+		posts++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	c, err := New(server.URL, "fixture-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.DeployApplication(context.Background(), "example/app:v2", 0, "")
+	if err == nil || !strings.Contains(err.Error(), "--file") || gets != 1 || posts != 0 {
+		t.Fatalf("wrong source classification: gets=%d posts=%d err=%v", gets, posts, err)
+	}
+}
+
+// TestAppUploadRejectsRegistryTokenBeforeUpload 确认无上传权限时不会传输文件。
+func TestAppUploadRejectsRegistryTokenBeforeUpload(t *testing.T) {
+	gets, posts := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets++
+			fmt.Fprint(w, `{"appId":"fixture","slug":"demo","generation":1,"status":"ready","canUploadImage":false}`)
+			return
+		}
+		posts++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	file := filepath.Join(t.TempDir(), "image.tar")
+	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(server.URL, "fixture-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.UploadApplication(context.Background(), file, 0, "", nil)
+	if err == nil || !strings.Contains(err.Error(), "--image") || gets != 1 || posts != 0 {
+		t.Fatalf("wrong source classification: gets=%d posts=%d err=%v", gets, posts, err)
+	}
+}
+
+// TestAppDeployForbidden 保留服务端的权限指引，不把明确拒绝说成提交未确认。
+func TestAppDeployForbidden(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"appId":"fixture","slug":"demo","generation":1,"status":"ready"}`)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"error":"请使用 --file"}`)
+	}))
+	defer server.Close()
+	c, err := New(server.URL, "fixture-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.DeployApplication(context.Background(), "example/app:v2", 0, "")
+	var api *APIError
+	if !errors.As(err, &api) || api.Status != http.StatusForbidden || !strings.Contains(err.Error(), "--file") || strings.Contains(err.Error(), "提交未确认") {
+		t.Fatalf("wrong permission error: %v", err)
 	}
 }
 

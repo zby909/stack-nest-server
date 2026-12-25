@@ -46,7 +46,7 @@ paths:
                 sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses:
         '201': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
-        '403': {description: Registry-only Token}
+        '403': {description: Valid application Token without archive permission}
         '409': {description: Generation or upload changed}
   /api/app-deploy/v1/uploads/{id}:
     parameters:
@@ -54,6 +54,7 @@ paths:
     get:
       responses:
         '200': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '403': {description: Valid application Token without archive permission}
         '404': {description: Unknown or expired upload}
     patch:
       summary: Append 64 KiB to 4 MiB at the confirmed offset. The last chunk may be smaller.
@@ -66,10 +67,12 @@ paths:
             schema: {type: string, format: binary}
       responses:
         '200': {description: Confirmed offset, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/UploadStatus'}}}}
+        '403': {description: Valid application Token without archive permission}
         '409': {description: Offset mismatch}
     delete:
       responses:
         '204': {description: Discard temporary upload without canceling accepted deployments}
+        '403': {description: Valid application Token without archive permission}
   /api/app-deploy/v1/deploy:
     post:
       summary: Deploy a same-repository version or a completed local image archive
@@ -101,6 +104,7 @@ paths:
               schema: { $ref: '#/components/schemas/Application' }
         '400': { description: Invalid body or image repository change }
         '401': { description: Token invalid, expired, revoked or no longer authorized }
+        '403': { description: Token does not allow this image source. Use imageUploadId for archive Tokens or image for registry Tokens. }
         '409': { description: Busy application, changed generation or incompatible request replay }
         '503': { description: Runner or authorization storage unavailable }
   /api/apps/{id}/deploy-tokens:

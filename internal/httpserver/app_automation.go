@@ -13,7 +13,10 @@ import (
 	"stacknest/server/internal/deploytoken"
 )
 
-const appDeployPrefix = "/api/app-deploy/v1/"
+const (
+	appDeployPrefix       = "/api/app-deploy/v1/"
+	registryTokenGuidance = "此 Token 仅允许用 --image 更新同一仓库。要用 --file，请在后台切换到镜像包并签发新 Token"
+)
 
 // tokenAuthenticator 让两类凭据共用传输安全检查，但分别校验目标资源种类。
 type tokenAuthenticator interface {
@@ -82,7 +85,7 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, appDeployPrefix+"uploads") && !grant.CanUploadImage {
-			writeJSON(w, 403, map[string]string{"error": "请在空应用或镜像包应用下创建专用 Token"})
+			writeJSON(w, 403, map[string]string{"error": registryTokenGuidance})
 			return
 		}
 		ctx := context.WithValue(r.Context(), deployContextKey{}, grant)
@@ -144,9 +147,17 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 	grant, _ := deploymentGrant(r)
 	var app containerapp.App
 	var err error
+	if !containerapp.ValidID(input.RequestID) || input.ExpectedGeneration < 1 {
+		writeJSON(w, 400, map[string]string{"error": "请提供规范 requestId 和明确的 expectedGeneration"})
+		return
+	}
 	if input.ImageUploadID != "" {
-		if !grant.CanUploadImage || input.Image != "" || input.RequestID != input.ImageUploadID || input.ExpectedGeneration < 1 {
-			writeJSON(w, 400, map[string]string{"error": "镜像包凭据、请求编号或版本参数无效"})
+		if input.Image != "" || input.RequestID != input.ImageUploadID {
+			writeJSON(w, 400, map[string]string{"error": "镜像包部署不能同时指定镜像地址，且 requestId 必须与 imageUploadId 一致"})
+			return
+		}
+		if !grant.CanUploadImage {
+			writeJSON(w, 403, map[string]string{"error": registryTokenGuidance})
 			return
 		}
 		app, err = s.deployImageUpload(r, grant, input.ImageUpdate)
@@ -154,6 +165,14 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if strings.TrimSpace(input.Image) == "" {
+			writeJSON(w, 400, map[string]string{"error": "请提供镜像地址或已完成的镜像包上传编号"})
+			return
+		}
+		if grant.CanUploadImage {
+			writeJSON(w, 403, map[string]string{"error": "此 Token 仅允许用 --file 上传镜像包。要用 --image，请先在后台部署仓库镜像并签发新 Token"})
+			return
+		}
 		app, err = s.config.Apps.DeployImage(r.Context(), grant, input.ImageUpdate)
 	}
 	if errors.Is(err, deploytoken.ErrInvalid) {

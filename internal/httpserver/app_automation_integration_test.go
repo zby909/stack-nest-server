@@ -291,7 +291,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 		if issued.Code != 201 || json.Unmarshal(issued.Body.Bytes(), &cred) != nil || !cred.Token.CanUploadImage {
 			t.Fatal("missing local grant", issued.Code)
 		}
-		if w := deployRequest(s, "POST", appDeployPrefix+"deploy", cred.Secret, body); w.Code == 202 {
+		if w := deployRequest(s, "POST", appDeployPrefix+"deploy", cred.Secret, body); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "--file") {
 			t.Fatal("upload token switched to registry")
 		}
 		t.Setenv("STACKNEST_DEPLOY_TOKEN", cred.Secret)

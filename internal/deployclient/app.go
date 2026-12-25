@@ -53,6 +53,9 @@ func (c *Client) DeployApplication(ctx context.Context, image string, expected i
 	if err != nil {
 		return Application{}, err
 	}
+	if current.CanUploadImage {
+		return Application{}, errors.New("此 Token 仅允许用 --file 上传镜像包。要用 --image，请先在后台部署仓库镜像并签发新 Token")
+	}
 	if expected == 0 {
 		expected = current.Generation
 	}
@@ -73,7 +76,7 @@ func (c *Client) submitApplication(ctx context.Context, appID, image, uploadID s
 	err := c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
 	if err != nil {
 		var api *APIError
-		if uploadID != "" && errors.As(err, &api) && api.Status == 422 {
+		if errors.As(err, &api) && (api.Status == 403 || (uploadID != "" && api.Status == 422)) {
 			return Application{}, err
 		}
 		return result, fmt.Errorf("提交未确认；请先核对应用状态。request-id=%s expected-generation=%d：%w", requestID, expected, err)

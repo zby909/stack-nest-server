@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"stacknest/server/internal/auth"
+	"stacknest/server/internal/containerapp"
 	"stacknest/server/internal/deployclient"
 	"stacknest/server/internal/deploytoken"
 	"stacknest/server/internal/project"
@@ -37,6 +38,21 @@ func (s *testTokens) ListDeployTokens(context.Context, string, auth.User) ([]dep
 
 // DeleteDeployToken 仅用于满足管理接口测试所需契约。
 func (s *testTokens) DeleteDeployToken(context.Context, string, string, auth.User) error { return nil }
+
+// CreateAppDeployToken 仅用于应用 Bearer 边界测试，不写入持久化存储。
+func (s *testTokens) CreateAppDeployToken(context.Context, deploytoken.Token, auth.User) error {
+	return nil
+}
+
+// ListAppDeployTokens 返回不含凭据原文的模拟应用列表。
+func (s *testTokens) ListAppDeployTokens(context.Context, string, auth.User) ([]deploytoken.Token, error) {
+	return []deploytoken.Token{}, nil
+}
+
+// DeleteAppDeployToken 仅用于满足应用管理接口测试所需契约。
+func (s *testTokens) DeleteAppDeployToken(context.Context, string, string, auth.User) error {
+	return nil
+}
 
 // AuthenticateDeployToken 模拟每个请求重新校验，不缓存已撤销凭据。
 func (s *testTokens) AuthenticateDeployToken(_ context.Context, hash string) (deploytoken.Grant, error) {
@@ -146,6 +162,50 @@ func TestAutomationBoundary(t *testing.T) {
 		if w.Code != 401 && w.Code != 403 {
 			t.Fatal("bearer replaced cookie auth", w.Code)
 		}
+	}
+}
+
+// TestAppAutomationSourceMismatchUses403 保证有效应用 Token 用错镜像来源时不伪装成 401 或 400。
+func TestAppAutomationSourceMismatchUses403(t *testing.T) {
+	s := newTestServer(t)
+	s.config.Apps = &containerapp.Service{}
+	appID := uuid.NewString()
+	user := auth.User{ID: "alice", Email: "alice@example.com", Role: auth.RoleUser}
+
+	archiveToken, archivePlain, err := deploytoken.NewApp(appID, "archive", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveToken.OwnerID = user.ID
+	archiveToken.CanUploadImage = true
+	registryToken, registryPlain, err := deploytoken.NewApp(appID, "registry", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryToken.OwnerID = user.ID
+	s.config.AppDeployTokens = &testTokens{grants: map[string]deploytoken.Grant{
+		archiveToken.Hash:  {Token: archiveToken, Slug: "demo", User: user},
+		registryToken.Hash: {Token: registryToken, Slug: "demo", User: user},
+	}}
+
+	imageBody := []byte(`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `"}`)
+	if response := deployRequest(s, "POST", appDeployPrefix+"deploy", archivePlain, imageBody); response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "--file") {
+		t.Fatalf("archive Token image source: %d %s", response.Code, response.Body.String())
+	}
+	if response := deployRequest(s, "POST", appDeployPrefix+"uploads", registryPlain, []byte(`{}`)); response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "--image") {
+		t.Fatalf("registry Token archive source: %d %s", response.Code, response.Body.String())
+	}
+	if response := deployRequest(s, "POST", appDeployPrefix+"deploy", "not-a-token", imageBody); response.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid Token changed authentication status: %d %s", response.Code, response.Body.String())
+	}
+
+	id := uuid.NewString()
+	upload := []byte(`{"imageUploadId":"` + id + `","expectedGeneration":1,"requestId":"` + id + `"}`)
+	if w := deployRequest(s, "POST", appDeployPrefix+"deploy", registryPlain, upload); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "--image") {
+		t.Fatalf("registry token submitted archive: %d %s", w.Code, w.Body.String())
+	}
+	if w := deployRequest(s, "POST", appDeployPrefix+"deploy", archivePlain, []byte(`{}`)); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing deploy parameters: %d", w.Code)
 	}
 }
 

@@ -6,6 +6,8 @@
 
 先执行 `app status`，从 Token 自动识别 `appId / slug / url / generation / image`；不要求用户补填应用名。对照本次明确目标及保存的应用 ID，不只按 slug 选凭据。
 
+`canUploadImage: true` 表示此 Token 只能用 `--file`，不能用 `--image`。空应用首次使用仓库镜像或切换来源，需先在后台部署，再签发对应的 Token。来源不符返回 403，停止重试。
+
 用户明确要求部署指定镜像时可直接执行，不重复确认。仅要求查询、配置 Skill 或修改代码时不自动部署。Docker 没有预览命令；用户只要预览时，不把请求改成正式更新。
 
 ## 本地构建和直接上传
