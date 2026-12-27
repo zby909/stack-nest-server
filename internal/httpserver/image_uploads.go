@@ -35,7 +35,7 @@ func (s *Server) createImageUpload(w http.ResponseWriter, r *http.Request) {
 	actor := s.appActor(r)
 	grant, automatic := deploymentGrant(r)
 	if automatic {
-		if !grant.CanUploadImage || input.AppID != "" || input.Slug != "" || input.ExpectedGeneration < 1 {
+		if !grant.AllowsImage(true) || input.AppID != "" || input.Slug != "" || input.ExpectedGeneration < 1 {
 			s.writeUploadError(w, r, resumable.ErrInvalid)
 			return
 		}
@@ -55,7 +55,11 @@ func (s *Server) createImageUpload(w http.ResponseWriter, r *http.Request) {
 			s.writeAppError(w, r, containerapp.ErrNotFound)
 			return
 		}
-		if automatic && (!app.AcceptsArchive() || app.Generation != input.ExpectedGeneration) {
+		if automatic && !app.AllowsDeployment(grant.Token, true) {
+			writeJSON(w, 403, map[string]string{"error": "应用来源已变更，请签发允许上传镜像包的 Token"})
+			return
+		}
+		if automatic && app.Generation != input.ExpectedGeneration {
 			// 回执可在响应丢失后重读，新上传不能跟随新代次。
 			old, e := s.imageUploads.Get(input.ID, s.uploadOwner(r))
 			if e != nil || old.ResultID == "" || app.Generation != input.ExpectedGeneration+1 || !app.AcceptsArchive() {

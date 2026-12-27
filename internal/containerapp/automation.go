@@ -33,9 +33,14 @@ func (s *Service) DeployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	return s.deployImage(ctx, grant, input, nil)
 }
 
-// DeployArchive 只允许镜像包专用凭据更换绑定应用的镜像，不接受调用方指定的本地引用。
+// AllowsDeployment 已明确选择来源的凭据可按授权切换，旧凭据仍须匹配当前来源。
+func (a App) AllowsDeployment(t deploytoken.Token, upload bool) bool {
+	return t.AllowsImage(upload) && (t.ImageSource != "" || a.AcceptsArchive() == upload)
+}
+
+// DeployArchive 只接受有上传权限的凭据，不接受调用方指定的本地引用。
 func (s *Service) DeployArchive(ctx context.Context, grant deploytoken.Grant, input ImageUpdate, filename string, file *os.File) (App, error) {
-	if !grant.CanUploadImage || file == nil || input.Image != "" {
+	if !grant.AllowsImage(true) || file == nil || input.Image != "" {
 		return App{}, deploytoken.ErrInvalid
 	}
 	input.Image = archivePrefix + uuid.NewString() + "/" + filename
@@ -49,7 +54,7 @@ func (s *Service) DeployArchive(ctx context.Context, grant deploytoken.Grant, in
 func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, input ImageUpdate, file *os.File) (App, error) {
 	s.imageMu.RLock()
 	defer s.imageMu.RUnlock()
-	if grant.AppID == "" || grant.ProjectID != "" || grant.CanUploadImage != (file != nil) {
+	if !grant.AllowsImage(file != nil) {
 		return App{}, deploytoken.ErrInvalid
 	}
 	if !ValidID(input.RequestID) || input.ExpectedGeneration < 1 {
@@ -60,10 +65,13 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 		return a, err
 	}
 	input.Image = strings.TrimSpace(input.Image)
-	if a.AcceptsArchive() != grant.CanUploadImage {
+	if !a.AllowsDeployment(grant.Token, file != nil) {
 		return a, invalid("镜像来源已变化，请使用当前来源对应的部署 Token")
 	}
-	if file == nil && imageRepository(a.Image) != imageRepository(input.Image) {
+	if file == nil && strings.HasPrefix(input.Image, archivePrefix) {
+		return a, invalid("本地镜像必须通过镜像包上传")
+	}
+	if file == nil && !a.AcceptsArchive() && imageRepository(a.Image) != imageRepository(input.Image) {
 		return a, invalid("自动部署只允许更新同一镜像仓库的版本；更换仓库请在后台修改")
 	}
 	if file == nil && !strings.Contains(input.Image, "@") && strings.LastIndex(input.Image, ":") <= strings.LastIndex(input.Image, "/") {
@@ -72,6 +80,10 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	spec, err := open(s.secret, a.ID, a.Sealed)
 	if err != nil {
 		return a, err
+	}
+	// 仅同一仓库的版本更新可沿用私有拉取凭据。
+	if file != nil || a.AcceptsArchive() {
+		spec.Registry = nil
 	}
 	spec.Image = input.Image
 	if err = spec.Validate(); err != nil {

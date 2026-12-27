@@ -29,6 +29,7 @@ type Token struct {
 	Name           string     `json:"name"`
 	CanPublish     bool       `json:"canPublish"`
 	CanUploadImage bool       `json:"canUploadImage,omitempty"`
+	ImageSource    string     `json:"imageSource,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	ExpiresAt      time.Time  `json:"expiresAt"`
 	LastUsedAt     *time.Time `json:"lastUsedAt"`
@@ -38,6 +39,41 @@ type Token struct {
 	OwnerID        string     `json:"-"`
 	CreatorID      string     `json:"-"`
 	Hash           string     `json:"-"`
+}
+
+// SetImageSource 只在签发应用 Token 时设置权限。旧客户端未指定来源时沿用原规则。
+func (t *Token) SetImageSource(source string, archive bool) error {
+	switch source {
+	case "archive", "both":
+		t.CanUploadImage = true
+	case "registry":
+		t.CanUploadImage = false
+	case "":
+		t.CanUploadImage = archive
+	default:
+		return ErrInvalid
+	}
+	t.ImageSource = source
+	return nil
+}
+
+// AllowsImage 校验凭据允许的部署方式，应用当前来源由服务层复核。
+func (t Token) AllowsImage(upload bool) bool {
+	if t.AppID == "" || t.ProjectID != "" {
+		return false
+	}
+	switch t.ImageSource {
+	case "":
+		return upload == t.CanUploadImage
+	case "archive":
+		return upload && t.CanUploadImage
+	case "registry":
+		return !upload && !t.CanUploadImage
+	case "both":
+		return t.CanUploadImage
+	default:
+		return false
+	}
 }
 
 // Grant 来自数据库当前状态；不缓存被删除用户或已转移项目的权限。

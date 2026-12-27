@@ -14,7 +14,8 @@ func appDeploymentGrant(ctx context.Context, tx *sql.Tx, grant deploytoken.Grant
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT t.id FROM deploy_tokens t JOIN auth_users u ON u.id=t.creator_user_id
 		WHERE t.id=$1 AND t.app_id=$2 AND t.owner_user_id=$3 AND t.expires_at>now() AND u.id=$4
-		AND t.can_upload_image=$5 AND (u.id=$3 OR u.role IN ('admin','superadmin')) FOR SHARE OF t,u`, grant.ID, grant.AppID, owner, grant.User.ID, grant.CanUploadImage).Scan(&id)
+		AND t.can_upload_image=$5 AND t.image_source=$6 AND (u.id=$3 OR u.role IN ('admin','superadmin')) FOR SHARE OF t,u`,
+		grant.ID, grant.AppID, owner, grant.User.ID, grant.CanUploadImage, grant.ImageSource).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deploytoken.ErrInvalid
 	}
@@ -42,7 +43,7 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 		return 0, err
 	}
 	_, uploaded := containerapp.ArchiveID(input.Image)
-	if owner != grant.OwnerID || a.ID != grant.AppID || uploaded != grant.CanUploadImage {
+	if owner != grant.OwnerID || a.ID != grant.AppID || !a.AllowsDeployment(grant.Token, uploaded) {
 		return 0, deploytoken.ErrInvalid
 	}
 	if err = appDeploymentGrant(ctx, tx, grant, owner); err != nil {

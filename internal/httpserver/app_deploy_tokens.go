@@ -48,6 +48,7 @@ func (s *Server) CreateAppDeployToken(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name          string `json:"name"`
 		ExpiresInDays int    `json:"expiresInDays"`
+		ImageSource   string `json:"imageSource"`
 	}
 	if !readAuthJSON(w, r, &input) {
 		return
@@ -56,9 +57,12 @@ func (s *Server) CreateAppDeployToken(w http.ResponseWriter, r *http.Request) {
 		input.ExpiresInDays = 30
 	}
 	token, plain, err := deploytoken.NewApp(app.ID, input.Name, input.ExpiresInDays)
-	token.CanUploadImage = app.AcceptsArchive()
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": "名称须为 1–60 个字符，有效期须为 1–365 天"})
+		return
+	}
+	if err := token.SetImageSource(input.ImageSource, app.AcceptsArchive()); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "镜像来源请选择 archive、registry 或 both"})
 		return
 	}
 	event := newActivity(r, "token-create")

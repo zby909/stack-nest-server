@@ -15,7 +15,7 @@ import (
 
 const archivePrefix = "upload://"
 
-// AcceptsArchive 令牌只能沿用当前来源。首次部署空应用使用本地镜像包。
+// AcceptsArchive 判断当前是否为空应用或镜像包来源，供默认选择和旧 Token 使用。
 func (a App) AcceptsArchive() bool {
 	_, ok := ArchiveID(a.Image)
 	return ok || a.Status == "empty"

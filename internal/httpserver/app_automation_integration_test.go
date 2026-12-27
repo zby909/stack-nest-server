@@ -347,6 +347,104 @@ func TestAppAutomationIntegration(t *testing.T) {
 	if w := deployRequest(s, "GET", appDeployPrefix+"app", plain, nil); w.Code != 401 {
 		t.Fatal("revoked token accepted", w.Code)
 	}
+	t.Run("selectable-image-sources", func(t *testing.T) {
+		empty, err := apps.Save(ctx, "", actor, containerapp.Input{Name: "Dual", Slug: "dual", Empty: true,
+			Spec: containerapp.Spec{Port: 3030, MemoryMiB: 128, CPUs: 0.5}}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := "/api/apps/" + empty.ID + "/deploy-tokens"
+		if w := manage("POST", target, `{"name":"invalid","imageSource":"all"}`, ownerCookie, true); w.Code != 400 {
+			t.Fatal("accepted unknown source", w.Code)
+		}
+		// issue 核实管理端创建、持久化和自动部署接口给出的权限一致。
+		issue := func(target, source string, upload, registry bool) (*deployclient.Client, string) {
+			t.Helper()
+			w := manage("POST", target, `{"name":"test","imageSource":"`+source+`"}`, ownerCookie, true)
+			var result struct {
+				Token  deploytoken.Token
+				Secret string
+			}
+			if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Token.ImageSource != source || result.Token.CanUploadImage != upload {
+				t.Fatal("issue", source, w.Code)
+			}
+			client, e := deployclient.New(httpServer.URL, result.Secret)
+			if e != nil {
+				t.Fatal(e)
+			}
+			current, e := client.Application(ctx, 0)
+			if e != nil || current.CanDeployImage == nil || *current.CanDeployImage != registry || current.CanUploadImage != upload {
+				t.Fatal("effective permissions", source, e)
+			}
+			return client, result.Token.ID
+		}
+		both, _ := issue(target, "both", true, true)
+		registry, _ := issue(target, "registry", false, true)
+		archive, _ := issue(target, "archive", true, false)
+		listed := manage("GET", target, "", ownerCookie, true)
+		for _, source := range []string{"archive", "registry", "both"} {
+			if listed.Code != 200 || !strings.Contains(listed.Body.String(), `"imageSource":"`+source+`"`) {
+				t.Fatal("missing source in token list", source)
+			}
+		}
+		if w := deployRequest(s, "POST", appDeployPrefix+"uploads", registry.Token, []byte("{}")); w.Code != 403 {
+			t.Fatal("registry token allowed upload", w.Code)
+		}
+		if w := deployRequest(s, "POST", appDeployPrefix+"deploy", archive.Token, body); w.Code != 403 {
+			t.Fatal("archive token allowed registry", w.Code)
+		}
+		for _, image := range []string{"example/app", "upload://" + uuid.NewString() + "/bad.tar", "https://example.org/bad:v1"} {
+			if _, e := both.DeployApplication(ctx, image, 1, ""); e == nil {
+				t.Fatal("invalid first reference", image)
+			}
+		}
+		// completed 等待实际的后台队列，检查本次操作没有沿用其他来源的拉取凭据。
+		completed := func(client *deployclient.Client, ack deployclient.Application, err error) containerapp.Operation {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			wait, stop := context.WithTimeout(ctx, 15*time.Second)
+			defer stop()
+			if _, e := client.WaitApplication(wait, ack.AppID, ack.Generation, &bytes.Buffer{}); e != nil {
+				t.Fatal(e)
+			}
+			select {
+			case op := <-runtime.operations:
+				if op.ID != ack.AppID || op.Generation != ack.Generation || op.Spec.Registry != nil {
+					t.Fatal("incorrect operation or inherited registry credentials")
+				}
+				return op
+			case <-wait.Done():
+				t.Fatal("operation missing")
+			}
+			return containerapp.Operation{}
+		}
+		ack, err := both.DeployApplication(ctx, "ghcr.io/example/app:v1", 1, "")
+		if op := completed(both, ack, err); op.Spec.Image != "ghcr.io/example/app:v1" || op.Spec.Port != 3030 {
+			t.Fatal("first image did not retain settings")
+		}
+		if _, err := both.DeployApplication(ctx, "other/app:v2", 2, ""); err == nil {
+			t.Fatal("dual permission bypassed repository check")
+		}
+		file := filepath.Join(t.TempDir(), "test.tar")
+		if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ack, err = both.UploadApplication(ctx, file, 2, "", nil)
+		if op := completed(both, ack, err); !strings.HasPrefix(op.Spec.Image, "upload://") {
+			t.Fatal("archive switch failed")
+		}
+		ack, err = registry.DeployApplication(ctx, "example/public:v1", 3, "")
+		completed(registry, ack, err)
+		// 原应用配置了私有拉取凭据。切换到镜像包后不应保留或转发它。
+		local, id := issue(path, "archive", true, false)
+		ack, err = local.UploadApplication(ctx, file, 4, "", nil)
+		completed(local, ack, err)
+		if w := manage("DELETE", path+"/"+id, "", ownerCookie, true); w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+	})
 	change := auth.RoleChange{ActorID: admin.ID, SuperAdminEmail: admin.Email, TargetID: other.ID, Expected: auth.RoleUser, Role: auth.RoleAdmin}
 	delegated, err := store.ChangeUserRole(ctx, change)
 	if err != nil {

@@ -3,7 +3,7 @@ info:
   title: StackNest Docker application automation
   version: 1.0.0
   description: >-
-    A Token is bound to one existing application. Only its image version can change.
+    A Token is bound to one application and its authorized image sources.
     Remote requests require HTTPS; loopback HTTP is allowed. Every response is no-store.
     Each request checks expiry, revocation, ownership and the creator's current permissions.
     This Token cannot use static deployment or management APIs. Accepted tasks survive disconnection or revocation.
@@ -75,10 +75,13 @@ paths:
         '403': {description: Valid application Token without archive permission}
   /api/app-deploy/v1/deploy:
     post:
-      summary: Deploy a same-repository version or a completed local image archive
+      summary: Deploy a registry image or a completed local image archive
       description: >-
-        Keeps existing application configuration. Registry credentials require a tag or digest.
-        Archive credentials require imageUploadId equal to requestId and an empty image.
+        Check canDeployImage for registry images and canUploadImage for archives.
+        A registry reference requires a tag or digest. Empty and archive applications can
+        initially bind a public repository. An existing registry source only permits version
+        changes within that repository. Archive deployment clears saved registry credentials
+        and requires imageUploadId equal to requestId and an empty image.
         Atomically rechecks the grant and generation before queuing. The same requestId,
         Token, image and expectedGeneration return the original generation without queuing again.
         Only the most recent automation receipt is retained; stale replays conflict.
@@ -130,7 +133,7 @@ paths:
     post:
       security: [{ SecureSessionCookie: [] }, { SessionCookie: [] }]
       summary: Application manager grants direct deployment permission
-      description: Empty and uploaded applications issue archive-only Tokens. Registry applications issue same-repository Tokens. The secret is shown once.
+      description: Specify imageSource to grant one or both methods. Omission preserves legacy behavior tied to the current source. The secret is shown once.
       requestBody:
         required: true
         content:
@@ -141,6 +144,7 @@ paths:
               required: [name]
               properties:
                 name: { type: string, minLength: 1, maxLength: 60 }
+                imageSource: { type: string, enum: [archive, registry, both] }
                 expiresInDays: { type: integer, minimum: 1, maximum: 365, default: 30 }
       responses:
         '201':
@@ -153,6 +157,7 @@ paths:
                 properties:
                   token: { $ref: './automation.yaml#/components/schemas/Token' }
                   secret: { type: string, readOnly: true }
+        '400': { description: Invalid name, image source or lifetime }
         '409': { description: Ten Tokens already exist }
   /api/apps/{id}/deploy-tokens/{tokenId}:
     parameters:
@@ -182,7 +187,7 @@ components:
   schemas:
     Application:
       type: object
-      required: [appId, slug, name, image, generation, status, url, error, canceled]
+      required: [appId, slug, name, image, generation, status, url, error, canceled, canUploadImage, canDeployImage]
       properties:
         appId: { type: string, format: uuid }
         slug: { type: string }
@@ -191,6 +196,7 @@ components:
         generation: { type: integer, format: int64, minimum: 1 }
         status: { type: string, enum: [empty, pending, deploying, ready, stopped, error] }
         canUploadImage: { type: boolean, description: Token and current application both allow archive deployment. }
+        canDeployImage: { type: boolean, description: Token and current application both allow registry deployment. }
         port: {type: integer}
         healthPath: {type: string}
         dataPath: {type: string}

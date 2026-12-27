@@ -19,6 +19,31 @@ func testSpec() Spec {
 	return Spec{Image: "docker.io/example/app:v1", Port: 3000, MemoryMiB: 128, CPUs: 0.5, DataPath: "/app/data", Env: map[string]string{"SECRET": "hidden-test-value"}}
 }
 
+// TestDeploymentSources 覆盖显式授权和迁移前凭据，来源改变不会扩大旧权限。
+func TestDeploymentSources(t *testing.T) {
+	empty := App{Status: "empty"}
+	local := App{Image: "upload://7b453d99-18d3-4b77-92fe-d21abfeb9fcb/app.tar"}
+	remote := App{Image: "example/app:v1"}
+	for _, app := range []App{empty, local, remote} {
+		archive := app.Image != remote.Image
+		for _, c := range []struct {
+			source                      string
+			oldUpload, upload, registry bool
+		}{
+			{"", true, archive, false}, {"", false, false, !archive},
+			{"archive", false, true, false}, {"registry", true, false, true}, {"both", false, true, true},
+		} {
+			token := deploytoken.Token{AppID: "fixture"}
+			if err := token.SetImageSource(c.source, c.oldUpload); err != nil {
+				t.Fatal(err)
+			}
+			if app.AllowsDeployment(token, true) != c.upload || app.AllowsDeployment(token, false) != c.registry {
+				t.Fatalf("unexpected access for image %q with %+v", app.Image, c)
+			}
+		}
+	}
+}
+
 // TestSpecBoundaries 拒绝镜像注入、危险目录、资源越界与异常环境变量。
 func TestSpecBoundaries(t *testing.T) {
 	valid := []string{"nginx:alpine", "ghcr.io/example/app:v1", "registry.example.com:5000/team/app@sha256:" + strings.Repeat("a", 64)}

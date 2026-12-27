@@ -22,8 +22,9 @@ const appHelp = `StackNest Docker 应用自动部署
   stacknest-deploy app wait --generation N
 
 使用应用专属 Token：STACKNEST_DEPLOY_TOKEN 或 --token-file；地址：STACKNEST_URL 或 --url。
-deploy 更新正式应用，沿用后台已有配置。仓库 Token 仅可更新同一仓库的版本。
-空应用或镜像包应用使用专用 Token 和 docker save 导出的单个 Linux amd64 .tar，最大 2 GiB。
+deploy 更新正式应用。用 app status 查看权限，空应用可按授权任选一种方式首次部署。
+canDeployImage 对应 --image，已有仓库时只能更新同一仓库的版本。
+canUploadImage 对应 --file，使用 docker save 导出的单个 Linux amd64 .tar，最大 2 GiB。切换到镜像包会清除仓库凭据。
 默认等待最多 75 分钟，--timeout 可调整；超时或 Ctrl+C 不会取消已提交任务。
 断线后用 app wait --generation N 继续等待。--no-wait 只提交，返回排队回执，不表示成功。
 重试未确认的提交可同时指定 --request-id UUID 和 --expected-generation 原基线。
@@ -65,7 +66,7 @@ func appMain(ctx context.Context, args []string, out, stderr io.Writer) int {
 	var timeout *time.Duration
 	switch action {
 	case "deploy":
-		image = fs.String("image", "", "同一仓库的镜像标签或摘要")
+		image = fs.String("image", "", "仓库镜像地址，需指定标签或摘要")
 		file = fs.String("file", "", "docker save 导出的单镜像 .tar 文件")
 		expected = fs.Int64("expected-generation", 0, "原应用代次，默认读取一次当前代次")
 		requestID = fs.String("request-id", "", "重试未确认提交的原请求 UUID")

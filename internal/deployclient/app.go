@@ -17,7 +17,8 @@ const appAPIPrefix = "/api/app-deploy/v1/"
 
 // Application 是自动部署任务的安全摘要，不含运行环境和仓库凭据。
 type Application struct {
-	CanUploadImage bool   `json:"canUploadImage,omitempty"`
+	CanUploadImage bool   `json:"canUploadImage"`
+	CanDeployImage *bool  `json:"canDeployImage,omitempty"`
 	Port           int    `json:"port,omitempty"`
 	DataPath       string `json:"dataPath,omitempty"`
 	HealthPath     string `json:"healthPath,omitempty"`
@@ -53,8 +54,16 @@ func (c *Client) DeployApplication(ctx context.Context, image string, expected i
 	if err != nil {
 		return Application{}, err
 	}
-	if current.CanUploadImage {
-		return Application{}, errors.New("此 Token 仅允许用 --file 上传镜像包。要用 --image，请先在后台部署仓库镜像并签发新 Token")
+	// 旧服务端未返回仓库权限时，只有明确允许上传的凭据能确定为镜像包专用。
+	allowed := !current.CanUploadImage
+	if current.CanDeployImage != nil {
+		allowed = *current.CanDeployImage
+	}
+	if !allowed {
+		if current.CanUploadImage {
+			return Application{}, errors.New("此 Token 仅允许用 --file 上传镜像包。要用 --image，请签发允许仓库镜像的 Token")
+		}
+		return Application{}, errors.New("当前 Token 与应用来源不匹配，请签发允许 --image 的 Token")
 	}
 	if expected == 0 {
 		expected = current.Generation
@@ -102,7 +111,7 @@ func (c *Client) WaitApplication(ctx context.Context, appID string, generation i
 		case "ready":
 			return value, nil
 		case "empty":
-			return value, errors.New("空应用尚未部署镜像，请先使用 app deploy --file 上传镜像包")
+			return value, errors.New("空应用尚未部署镜像，请按 app status 返回的权限用 --file 或 --image 首次部署")
 		case "error", "stopped":
 			return value, fmt.Errorf("部署未成功（代次 %d）：%s；请在后台查看失败详情", generation, value.Error)
 		case "pending", "deploying":

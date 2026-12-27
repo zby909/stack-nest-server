@@ -15,7 +15,7 @@ import (
 
 const (
 	appDeployPrefix       = "/api/app-deploy/v1/"
-	registryTokenGuidance = "此 Token 仅允许用 --image 更新同一仓库。要用 --file，请在后台切换到镜像包并签发新 Token"
+	registryTokenGuidance = "此 Token 仅允许用 --image。要用 --file，请签发允许上传镜像包的 Token"
 )
 
 // tokenAuthenticator 让两类凭据共用传输安全检查，但分别校验目标资源种类。
@@ -84,7 +84,7 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 			s.deploymentUnauthorized(w)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, appDeployPrefix+"uploads") && !grant.CanUploadImage {
+		if strings.HasPrefix(r.URL.Path, appDeployPrefix+"uploads") && !grant.AllowsImage(true) {
 			writeJSON(w, 403, map[string]string{"error": registryTokenGuidance})
 			return
 		}
@@ -98,7 +98,8 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 func (s *Server) automationAppResponse(r *http.Request, app containerapp.App) map[string]any {
 	grant, _ := deploymentGrant(r)
 	value := map[string]any{"appId": app.ID, "slug": app.Slug, "name": app.Name, "image": app.Image, "generation": app.Generation, "status": app.Status, "url": s.appURL(r, app.Slug), "error": app.Error, "canceled": app.Canceled}
-	value["canUploadImage"] = grant.CanUploadImage && app.AcceptsArchive()
+	value["canUploadImage"] = app.AllowsDeployment(grant.Token, true)
+	value["canDeployImage"] = app.AllowsDeployment(grant.Token, false)
 	value["port"], value["healthPath"], value["dataPath"] = app.Port, app.HealthPath, app.DataPath
 	if app.Status == "pending" {
 		value["stage"] = "queued"
@@ -156,7 +157,7 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "镜像包部署不能同时指定镜像地址，且 requestId 必须与 imageUploadId 一致"})
 			return
 		}
-		if !grant.CanUploadImage {
+		if !grant.AllowsImage(true) {
 			writeJSON(w, 403, map[string]string{"error": registryTokenGuidance})
 			return
 		}
@@ -169,8 +170,8 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "请提供镜像地址或已完成的镜像包上传编号"})
 			return
 		}
-		if grant.CanUploadImage {
-			writeJSON(w, 403, map[string]string{"error": "此 Token 仅允许用 --file 上传镜像包。要用 --image，请先在后台部署仓库镜像并签发新 Token"})
+		if !grant.AllowsImage(false) {
+			writeJSON(w, 403, map[string]string{"error": "此 Token 仅允许用 --file 上传镜像包。要用 --image，请签发允许仓库镜像的 Token"})
 			return
 		}
 		app, err = s.config.Apps.DeployImage(r.Context(), grant, input.ImageUpdate)
