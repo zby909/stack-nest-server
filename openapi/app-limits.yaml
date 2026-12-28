@@ -97,6 +97,8 @@ components:
       properties:
         maxApps: { type: integer, minimum: 1, maximum: 100 }
         totalMemoryMiB: { type: integer, minimum: 64, maximum: 131072 }
+        maxMemoryMiB: { type: integer, minimum: 64, maximum: 16384 }
+        maxCPUs: { type: number, minimum: 0.1, maximum: 16 }
     LimitsView:
       allOf:
         - { $ref: '#/components/schemas/Limits' }

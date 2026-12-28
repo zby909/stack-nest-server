@@ -50,7 +50,7 @@ func TestAppMemoryBudgetIntegration(t *testing.T) {
 		if _, err := db.Exec("DELETE FROM auth_users WHERE id=$1", ownerID); err != nil {
 			t.Error(err)
 		}
-		if _, err := db.Exec("UPDATE app_limits SET max_apps=$1,total_memory_mib=$2,revision=$3 WHERE id=1", limits.MaxApps, limits.TotalMemoryMiB, limits.Revision); err != nil {
+		if _, err := db.Exec("UPDATE app_limits SET max_apps=$1,total_memory_mib=$2,revision=$3,max_memory_mib=$4,max_cpus=$5 WHERE id=1", limits.MaxApps, limits.TotalMemoryMiB, limits.Revision, limits.MaxMemoryMiB, limits.MaxCPUs); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -59,6 +59,20 @@ func TestAppMemoryBudgetIntegration(t *testing.T) {
 	}
 	if _, err = store.UpdateAppLimits(ctx, containerapp.LimitsUpdate{Limits: containerapp.Limits{MaxApps: 3, TotalMemoryMiB: 2048}, ExpectedRevision: limits.Revision}); err != nil {
 		t.Fatal(err)
+	}
+	view, err := store.AppLimits(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.MaxCPUs = 2
+	view.MaxMemoryMiB = 2048
+	updated, err := store.UpdateAppLimits(ctx, containerapp.LimitsUpdate{Limits: view.Limits, ExpectedRevision: view.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.UpdateAppLimits(ctx, containerapp.LimitsUpdate{Limits: containerapp.Limits{MaxApps: 3, TotalMemoryMiB: 2048}, ExpectedRevision: updated.Revision})
+	if err != nil || old.MaxCPUs != 2 || old.MaxMemoryMiB != 2048 {
+		t.Fatal("legacy client cleared caps", old, err)
 	}
 	apps := containerapp.New(store, appTestRuntime{}, "test-only-secret-with-at-least-thirty-two-bytes", storage.New(t.TempDir()), nil)
 	actor := containerapp.Actor{ID: ownerID, Email: "memory-budget@example.com", Admin: true}
@@ -76,7 +90,12 @@ func TestAppMemoryBudgetIntegration(t *testing.T) {
 	if _, err = apps.Save(ctx, "", actor, input, 0); !errors.Is(err, containerapp.ErrQuota) {
 		t.Fatal("total memory budget overcommitted", err)
 	}
-	input.MemoryMiB = 1025
+	input.CPUs = 2.1
+	if _, err = apps.Save(ctx, "", actor, input, 0); !errors.Is(err, containerapp.ErrInvalid) {
+		t.Fatal("cpu exceeded", err)
+	}
+	input.CPUs = 2
+	input.MemoryMiB = 2049
 	if _, err = apps.Save(ctx, "", actor, input, 0); !errors.Is(err, containerapp.ErrInvalid) {
 		t.Fatal("single application memory limit exceeded", err)
 	}

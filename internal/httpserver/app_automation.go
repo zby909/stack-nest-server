@@ -100,6 +100,9 @@ func (s *Server) automationAppResponse(r *http.Request, app containerapp.App) ma
 	value := map[string]any{"appId": app.ID, "slug": app.Slug, "name": app.Name, "image": app.Image, "generation": app.Generation, "status": app.Status, "url": s.appURL(r, app.Slug), "error": app.Error, "canceled": app.Canceled}
 	value["canUploadImage"] = app.AllowsDeployment(grant.Token, true)
 	value["canDeployImage"] = app.AllowsDeployment(grant.Token, false)
+	if len(app.ExtraDataPaths) > 0 {
+		value["extraDataPaths"] = app.ExtraDataPaths
+	}
 	value["port"], value["healthPath"], value["dataPath"] = app.Port, app.HealthPath, app.DataPath
 	if app.Status == "pending" {
 		value["stage"] = "queued"

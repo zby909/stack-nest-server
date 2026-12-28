@@ -3,6 +3,42 @@ info:
   title: StackNest Docker 部署记录与镜像空间
   version: 1.0.0
 paths:
+  /api/apps/inspect-image:
+    post:
+      description: 登录后主动预拉仓库镜像进行兼容性检查，会占用镜像缓存，不运行容器。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: {type: string}
+                registry:
+                  type: object
+                  required: [username, password]
+                  properties:
+                    username: {type: string}
+                    password: {type: string, writeOnly: true}
+      responses:
+        '200':
+          description: 镜像平台与 TCP 端口、数据卷声明
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [os, architecture, ports, volumes, sizeBytes]
+                properties:
+                  os: {type: string}
+                  architecture: {type: string}
+                  ports: {type: array, items: {type: integer}}
+                  volumes: {type: array, items: {type: string}}
+                  sizeBytes: {type: integer, format: int64}
+        '400': {description: 镜像引用或预检失败}
+        '401': {description: 未登录}
+        '409': {description: 运行器忙}
+        '503': {description: 运行器不可用}
   /api/apps/{id}/domains:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string, format: uuid}}

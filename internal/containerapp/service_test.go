@@ -64,7 +64,7 @@ func TestSpecBoundaries(t *testing.T) {
 	cases := []func(*Spec){
 		func(s *Spec) { s.Image = "https://registry/app:v1" },
 		func(s *Spec) { s.Image = "repo/app;rm -rf /" },
-		func(s *Spec) { s.MemoryMiB = 63 }, func(s *Spec) { s.MemoryMiB = 1025 },
+		func(s *Spec) { s.MemoryMiB = 63 }, func(s *Spec) { s.MemoryMiB = MaxMemoryMiB + 1 },
 		func(s *Spec) { s.CPUs = math.NaN() },
 		func(s *Spec) { s.Port = 0 }, func(s *Spec) { s.DataPath = "/var/run/docker.sock" },
 		func(s *Spec) { s.DataPath = "/app/../../data" }, func(s *Spec) { s.DataPath = "/etc/" },

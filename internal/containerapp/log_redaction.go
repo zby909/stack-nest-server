@@ -14,6 +14,16 @@ func RedactLog(text string, specs ...Spec) string {
 				secrets[value] = true
 			}
 		}
+		for _, args := range [][]string{spec.Cmd, spec.Entrypoint} {
+			for _, arg := range args {
+				if _, value, ok := strings.Cut(arg, "="); ok && value != "" {
+					secrets[value] = true
+				}
+				if arg != "" {
+					secrets[arg] = true
+				}
+			}
+		}
 		if spec.Registry != nil && spec.Registry.Password != "" {
 			secrets[spec.Registry.Password] = true
 		}

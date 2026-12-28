@@ -29,13 +29,14 @@ var (
 )
 
 const MaxApps = 3
-const MaxMemoryMiB = 1024
+const MaxMemoryMiB = 16384
+const MaxCPUs = 16
 const TotalMemoryMiB = 768
 const MaxImageBytes int64 = 2 << 30
 const HostPrefix = "stack-nest--app-"
 
 // ConfigJSONLimit 为合法字段的六倍 JSON 转义留足空间，后台和运行器保持同一上限。
-const ConfigJSONLimit = 256 << 10
+const ConfigJSONLimit = 512 << 10
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`)
 var envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -49,6 +50,9 @@ type Registry struct {
 
 // Spec 是受平台约束的单个 HTTP 容器配置，不接受任意 Docker 参数。
 type Spec struct {
+	ExtraDataPaths        []string          `json:"extraDataPaths,omitempty"`
+	Cmd                   []string          `json:"cmd,omitempty"`
+	Entrypoint            []string          `json:"entrypoint,omitempty"`
 	Image                 string            `json:"image"`
 	Port                  int               `json:"port"`
 	MemoryMiB             int               `json:"memoryMiB"`
@@ -73,6 +77,9 @@ type Input struct {
 
 // App 在数据库保存配置密文，公开接口仅返回非敏感配置。
 type App struct {
+	ExtraDataPaths        []string  `json:"extraDataPaths,omitempty"`
+	HasCmd                bool      `json:"hasCmd,omitempty"`
+	HasEntrypoint         bool      `json:"hasEntrypoint,omitempty"`
 	ID                    string    `json:"id"`
 	OwnerID               string    `json:"ownerId"`
 	OwnerEmail            string    `json:"ownerEmail"`
@@ -215,18 +222,11 @@ func (s Spec) validate(empty bool) error {
 	if s.StartupTimeoutSeconds != 0 && (s.StartupTimeoutSeconds < 30 || s.StartupTimeoutSeconds > 300) {
 		return invalid("启动等待时间须为 30–300 秒")
 	}
-	if s.MemoryMiB < 64 || s.MemoryMiB > MaxMemoryMiB || s.CPUs < 0.1 || s.CPUs > 1 || math.IsNaN(s.CPUs) || math.IsInf(s.CPUs, 0) {
-		return invalid(fmt.Sprintf("内存须为 64–%d MiB，CPU 须为 0.1–1 核", MaxMemoryMiB))
+	if s.MemoryMiB < 64 || s.MemoryMiB > MaxMemoryMiB || s.CPUs < 0.1 || s.CPUs > MaxCPUs || math.IsNaN(s.CPUs) || math.IsInf(s.CPUs, 0) {
+		return invalid(fmt.Sprintf("内存须为 64–%d MiB，CPU 须为 0.1–%d 核", MaxMemoryMiB, MaxCPUs))
 	}
-	if s.DataPath != "" {
-		if len(s.DataPath) > 4096 || !strings.HasPrefix(s.DataPath, "/") || path.Clean(s.DataPath) != s.DataPath || strings.ContainsAny(s.DataPath, "\\\x00:") {
-			return invalid("数据目录须为容器内的绝对路径")
-		}
-		for _, reserved := range []string{"/", "/proc", "/sys", "/dev", "/etc", "/bin", "/sbin", "/usr", "/run", "/var/run"} {
-			if s.DataPath == reserved || reserved != "/" && strings.HasPrefix(s.DataPath, reserved+"/") {
-				return invalid("不能将系统目录设为持久化目录")
-			}
-		}
+	if err := s.validateContainer(); err != nil {
+		return err
 	}
 	if len(s.Env) > 64 {
 		return invalid("环境变量最多 64 个")

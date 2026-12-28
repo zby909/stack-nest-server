@@ -168,6 +168,12 @@ func (r *Runner) create(ctx context.Context, op containerapp.Operation, image im
 			"LogConfig":     map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "5m", "max-file": "2"}},
 		},
 	}
+	if len(op.Spec.Cmd) > 0 {
+		payload["Cmd"] = op.Spec.Cmd
+	}
+	if len(op.Spec.Entrypoint) > 0 {
+		payload["Entrypoint"] = op.Spec.Entrypoint
+	}
 	if r.egressFile != "" {
 		status, err := readEgressStatus(r.egressFile)
 		if err != nil {

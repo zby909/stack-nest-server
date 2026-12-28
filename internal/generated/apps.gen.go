@@ -161,9 +161,10 @@ type AppDetail struct {
 	App       ContainerApp `json:"app"`
 	Available bool         `json:"available"`
 	Limits    struct {
-		MaxApps        int `json:"maxApps"`
-		MaxMemoryMiB   int `json:"maxMemoryMiB"`
-		TotalMemoryMiB int `json:"totalMemoryMiB"`
+		MaxApps        int      `json:"maxApps"`
+		MaxCPUs        *float32 `json:"maxCPUs,omitempty"`
+		MaxMemoryMiB   int      `json:"maxMemoryMiB"`
+		TotalMemoryMiB int      `json:"totalMemoryMiB"`
 	} `json:"limits"`
 
 	// Progress 当前代次的瞬时快照，刷新页面仍可查询；运行器重启后由持久化队列重试，历史快照不作为日志保存
@@ -198,20 +199,29 @@ type AppDiskUsage struct {
 
 // AppInput defines model for AppInput.
 type AppInput struct {
-	ClearRegistry *bool   `json:"clearRegistry,omitempty"`
-	Cpus          float32 `json:"cpus"`
+	ClearRegistry *bool `json:"clearRegistry,omitempty"`
 
-	// DataPath 可选的单个容器内持久化目录
+	// Cmd 启动参数，省略保留，空数组恢复镜像默认
+	Cmd  *[]string `json:"cmd,omitempty"`
+	Cpus float32   `json:"cpus"`
+
+	// DataPath 主持久化目录，沿用原数据
 	DataPath *string `json:"dataPath,omitempty"`
 
 	// Empty 创建空应用或修改空应用配置，image 传空字符串。预留配额，不入队。
 	Empty *bool `json:"empty,omitempty"`
+
+	// Entrypoint 入口命令，省略保留，空数组恢复镜像默认
+	Entrypoint *[]string `json:"entrypoint,omitempty"`
 
 	// Env 最多 64 个变量，总体积 16 KiB
 	Env *map[string]string `json:"env,omitempty"`
 
 	// EnvPatch 仅更新时使用；字符串设置值（允许空字符串），null 删除，未出现的键保留。不能与 replaceEnv=true 或非空 env 同用；合并后仍受环境变量配额限制。
 	EnvPatch *map[string]*string `json:"envPatch,omitempty"`
+
+	// ExtraDataPaths 附加目录按路径绑定，省略保留，空数组清除挂载
+	ExtraDataPaths *[]string `json:"extraDataPaths,omitempty"`
 
 	// Generation 更新时必填，采用上次查询的代次
 	Generation *int64 `json:"generation,omitempty"`
@@ -247,9 +257,10 @@ type AppList struct {
 	Apps      []AppView `json:"apps"`
 	Available bool      `json:"available"`
 	Limits    struct {
-		MaxApps        int `json:"maxApps"`
-		MaxMemoryMiB   int `json:"maxMemoryMiB"`
-		TotalMemoryMiB int `json:"totalMemoryMiB"`
+		MaxApps        int      `json:"maxApps"`
+		MaxCPUs        *float32 `json:"maxCPUs,omitempty"`
+		MaxMemoryMiB   int      `json:"maxMemoryMiB"`
+		TotalMemoryMiB int      `json:"totalMemoryMiB"`
 	} `json:"limits"`
 
 	// UserLimits 普通用户自己的 Docker 应用配额和当前预留；管理员和超管省略，不返回他人或宿主资源信息
@@ -324,16 +335,19 @@ type ContainerApp struct {
 	Action *string `json:"action,omitempty"`
 
 	// Canceled 最近一次部署由用户取消；可更新配置重新部署
-	Canceled    *bool     `json:"canceled,omitempty"`
-	Cpus        float32   `json:"cpus"`
-	CreatedAt   time.Time `json:"createdAt"`
-	DataPath    string    `json:"dataPath"`
-	EnvKeys     []string  `json:"envKeys"`
-	Error       *string   `json:"error,omitempty"`
-	Generation  int64     `json:"generation"`
-	HasRegistry bool      `json:"hasRegistry"`
-	HealthPath  *string   `json:"healthPath,omitempty"`
-	Id          string    `json:"id"`
+	Canceled       *bool     `json:"canceled,omitempty"`
+	Cpus           float32   `json:"cpus"`
+	CreatedAt      time.Time `json:"createdAt"`
+	DataPath       string    `json:"dataPath"`
+	EnvKeys        []string  `json:"envKeys"`
+	Error          *string   `json:"error,omitempty"`
+	ExtraDataPaths *[]string `json:"extraDataPaths,omitempty"`
+	Generation     int64     `json:"generation"`
+	HasCmd         *bool     `json:"hasCmd,omitempty"`
+	HasEntrypoint  *bool     `json:"hasEntrypoint,omitempty"`
+	HasRegistry    bool      `json:"hasRegistry"`
+	HealthPath     *string   `json:"healthPath,omitempty"`
+	Id             string    `json:"id"`
 
 	// Image 仓库地址或 upload://编号/原文件名。上传来源仅供当前应用回传。
 	Image      string  `json:"image"`

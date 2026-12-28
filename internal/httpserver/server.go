@@ -116,6 +116,7 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 	mux.HandleFunc("GET /api/users/{id}/app-limits", server.GetUserAppLimits)
 	mux.HandleFunc("PUT /api/users/{id}/app-limits", server.UpdateUserAppLimits)
 	mux.HandleFunc("GET /api/apps/images", server.GetAppImages)
+	mux.HandleFunc("POST /api/apps/inspect-image", server.inspectAppImage)
 	mux.HandleFunc("POST /api/app-image-uploads", server.createImageUpload)
 	mux.HandleFunc("GET /api/app-image-uploads/{id}", server.imageUpload)
 	mux.HandleFunc("PATCH /api/app-image-uploads/{id}", server.imageUpload)

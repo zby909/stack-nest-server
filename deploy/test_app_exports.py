@@ -15,6 +15,14 @@ B = "22222222-2222-4222-8222-222222222222"
 
 
 class AppExportTests(unittest.TestCase):
+    def test_extra_volume_paths(self):
+        """只导出应用附加卷，不混入内部运行记录。"""
+        key = "a" * 64
+        item = tarfile.TarInfo(f"apps/{A}/volumes/{key}/state.db")
+        self.assertEqual(app_exports.parts_for(item), (A, [".stacknest-volumes", key, "state.db"]))
+        self.assertIsNone(app_exports.parts_for(tarfile.TarInfo(f"apps/{A}/volumes/../private")))
+
+
     @unittest.skipUnless(os.name == "posix", "宿主发布器使用 flock 和 Unix 文件权限")
     def test_isolation_rotation_and_checksum(self):
         """核对跨应用隔离、内部链接、校验失败回退及旧下载句柄。"""

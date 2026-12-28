@@ -17,21 +17,22 @@ const appAPIPrefix = "/api/app-deploy/v1/"
 
 // Application 是自动部署任务的安全摘要，不含运行环境和仓库凭据。
 type Application struct {
-	CanUploadImage bool   `json:"canUploadImage"`
-	CanDeployImage *bool  `json:"canDeployImage,omitempty"`
-	Port           int    `json:"port,omitempty"`
-	DataPath       string `json:"dataPath,omitempty"`
-	HealthPath     string `json:"healthPath,omitempty"`
-	AppID          string `json:"appId"`
-	Slug           string `json:"slug"`
-	Name           string `json:"name"`
-	Image          string `json:"image"`
-	Generation     int64  `json:"generation"`
-	Status         string `json:"status"`
-	Stage          string `json:"stage,omitempty"`
-	URL            string `json:"url"`
-	Error          string `json:"error,omitempty"`
-	Canceled       bool   `json:"canceled,omitempty"`
+	ExtraDataPaths []string `json:"extraDataPaths,omitempty"`
+	CanUploadImage bool     `json:"canUploadImage"`
+	CanDeployImage *bool    `json:"canDeployImage,omitempty"`
+	Port           int      `json:"port,omitempty"`
+	DataPath       string   `json:"dataPath,omitempty"`
+	HealthPath     string   `json:"healthPath,omitempty"`
+	AppID          string   `json:"appId"`
+	Slug           string   `json:"slug"`
+	Name           string   `json:"name"`
+	Image          string   `json:"image"`
+	Generation     int64    `json:"generation"`
+	Status         string   `json:"status"`
+	Stage          string   `json:"stage,omitempty"`
+	URL            string   `json:"url"`
+	Error          string   `json:"error,omitempty"`
+	Canceled       bool     `json:"canceled,omitempty"`
 }
 
 // Application 查询唯一绑定的应用，可要求代次一致，防止跟随另一个部署任务。

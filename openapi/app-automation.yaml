@@ -200,6 +200,7 @@ components:
         port: {type: integer}
         healthPath: {type: string}
         dataPath: {type: string}
+        extraDataPaths: {type: array, items: {type: string}}
         stage: { type: string }
         url: { type: string, format: uri }
         error: { type: string }

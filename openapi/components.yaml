@@ -49,9 +49,12 @@ components:
         image: {type: string, maxLength: 256, description: Linux amd64 仓库镜像地址。新上传镜像包时传空字符串；沿用本应用已成功导入的镜像时原样回传 image。}
         imageUploadId: {type: string, description: 已传完的镜像包会话编号。必须同时传 slug，不可指定镜像地址或仓库凭据。}
         port: {type: integer, minimum: 1, maximum: 65535}
-        memoryMiB: {type: integer, minimum: 64, maximum: 1024}
-        cpus: {type: number, minimum: 0.1, maximum: 1}
-        dataPath: {type: string, description: 可选的单个容器内持久化目录}
+        memoryMiB: {type: integer, minimum: 64, maximum: 16384}
+        cpus: {type: number, minimum: 0.1, maximum: 16}
+        dataPath: {type: string, description: 主持久化目录，沿用原数据}
+        extraDataPaths: {type: array, maxItems: 7, uniqueItems: true, items: {type: string}, description: 附加目录按路径绑定，省略保留，空数组清除挂载}
+        cmd: {type: array, maxItems: 128, items: {type: string}, description: 启动参数，省略保留，空数组恢复镜像默认}
+        entrypoint: {type: array, maxItems: 128, items: {type: string}, description: 入口命令，省略保留，空数组恢复镜像默认}
         healthPath: {type: string, maxLength: 256, description: 可选 HTTP 路径，例如 /health；启动等待时间内返回 2xx 才就绪，留空仅检查端口}
         startupTimeoutSeconds:
           type: integer
@@ -88,6 +91,9 @@ components:
         memoryMiB: {type: integer}
         cpus: {type: number}
         dataPath: {type: string}
+        extraDataPaths: {type: array, items: {type: string}}
+        hasCmd: {type: boolean}
+        hasEntrypoint: {type: boolean}
         healthPath: {type: string}
         startupTimeoutSeconds: {type: integer, minimum: 30, maximum: 300, description: 实际启动等待秒数，旧配置返回 60}
         envKeys: {type: array, items: {type: string}}
@@ -184,6 +190,7 @@ components:
                 maxApps: {type: integer}
                 totalMemoryMiB: {type: integer}
                 maxMemoryMiB: {type: integer}
+                maxCPUs: {type: number}
             userLimits: {$ref: '#/components/schemas/PersonalAppLimits'}
     AppList:
       type: object
@@ -198,6 +205,7 @@ components:
             maxApps: {type: integer}
             totalMemoryMiB: {type: integer}
             maxMemoryMiB: {type: integer}
+            maxCPUs: {type: number}
         userLimits: {$ref: '#/components/schemas/PersonalAppLimits'}
     UploadRequest:
       type: object

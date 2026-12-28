@@ -342,11 +342,44 @@ func (q *xfsDataQuota) Ensure(id, dir string) error {
 			if err != nil {
 				return err
 			}
+		}
+		// 恢复时先完成所有目录的项目配额归属，再标记就绪。
+		if err = ensureVolumeQuota(fd, filepath.Join(filepath.Dir(dir), "volumes"), record); err != nil {
+			return err
+		}
+		if !record.Ready {
 			record.Ready = true
 			return writeQuotaRecord(path, record)
 		}
 		return nil
 	})
+}
+
+// ensureVolumeQuota 让附加目录继承主目录配额，恢复备份时重新标记已有文件。
+func ensureVolumeQuota(fd int, dir string, record quotaRecord) error {
+	root, err := directoryFD(dir)
+	if errors.Is(err, syscall.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(root)
+	var attr projectAttr
+	if err = projectIOCTL(root, getProjectAttr, &attr); err != nil {
+		return err
+	}
+	if attr.ID != 0 && attr.ID != record.ID {
+		return errors.New("附加数据目录配额归属异常")
+	}
+	if record.Ready && attr.ID == record.ID && attr.Flags&projectInherit != 0 {
+		return nil
+	}
+	var stat syscall.Stat_t
+	if err = syscall.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	return assignTree(root, record.ID, uint64(stat.Dev))
 }
 
 // Remove 先删除本应用的数据，再释放已无文件的编号，失败保留元数据供重试。
@@ -377,6 +410,9 @@ func (q *xfsDataQuota) Remove(id, dir string) error {
 				return errors.New("应用数据配额归属异常")
 			}
 		} else if !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
+		if err = os.RemoveAll(filepath.Join(dir, "volumes")); err != nil {
 			return err
 		}
 		if err = os.RemoveAll(filepath.Join(dir, "data")); err != nil {

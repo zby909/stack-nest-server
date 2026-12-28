@@ -43,6 +43,8 @@ func (s *Service) view(a App) (App, error) {
 		return a, err
 	}
 	a.Image, a.Port, a.MemoryMiB, a.CPUs, a.DataPath = spec.Image, spec.Port, spec.MemoryMiB, spec.CPUs, spec.DataPath
+	a.ExtraDataPaths = spec.ExtraDataPaths
+	a.HasCmd, a.HasEntrypoint = len(spec.Cmd) > 0, len(spec.Entrypoint) > 0
 	a.HealthPath = spec.HealthPath
 	a.StartupTimeoutSeconds = int(spec.StartupTimeout() / time.Second)
 	a.EnvKeys = []string{}
@@ -123,6 +125,16 @@ func (s *Service) save(ctx context.Context, id string, actor Actor, input Input,
 		if local && archive == nil && (previous.Image != input.Image || a.ActiveSealed == "" || !ValidImageID(a.ImageID)) {
 			return a, invalid("不能使用其他应用的本地镜像，请重新上传镜像包")
 		}
+		// 旧管理端未发送新增字段时保留原值，显式空数组用于清除。
+		if input.Cmd == nil {
+			input.Cmd = previous.Cmd
+		}
+		if input.Entrypoint == nil {
+			input.Entrypoint = previous.Entrypoint
+		}
+		if input.ExtraDataPaths == nil {
+			input.ExtraDataPaths = previous.ExtraDataPaths
+		}
 		if input.StartupTimeoutSeconds == 0 {
 			input.StartupTimeoutSeconds = previous.StartupTimeoutSeconds
 		}
@@ -171,7 +183,7 @@ func (s *Service) save(ctx context.Context, id string, actor Actor, input Input,
 	if err != nil {
 		return a, err
 	}
-	a.Name, a.MemoryMiB, a.Image = input.Name, input.MemoryMiB, input.Image
+	a.Name, a.MemoryMiB, a.Image, a.CPUs = input.Name, input.MemoryMiB, input.Image, input.CPUs
 	if archive != nil {
 		if !local || s.stageArchive(uploadID, archive) != nil {
 			return a, ErrUnavailable

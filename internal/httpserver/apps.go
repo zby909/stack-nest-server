@@ -71,7 +71,7 @@ func (s *Server) attachAppLimits(ctx context.Context, actor containerapp.Actor, 
 	if err != nil {
 		return err
 	}
-	response["limits"] = map[string]int{"maxApps": limits.MaxApps, "totalMemoryMiB": limits.TotalMemoryMiB, "maxMemoryMiB": containerapp.MaxMemoryMiB}
+	response["limits"] = limits.Limits
 	if !actor.Admin && actor.ID != "" {
 		personal, err := s.config.Apps.PersonalLimits(ctx, actor.ID)
 		if err != nil {
@@ -208,6 +208,27 @@ func (s *Server) GetAppLogs(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"text": text})
+}
+
+// inspectAppImage 仅允许已登录的控制台用户显式发起预检。
+func (s *Server) inspectAppImage(w http.ResponseWriter, r *http.Request) {
+	if !s.appsReady(w) {
+		return
+	}
+	if s.requestUser(r).ID == "" {
+		writeJSON(w, 401, map[string]string{"error": "请先登录"})
+		return
+	}
+	var input containerapp.InspectRequest
+	if !readAppJSON(w, r, &input) {
+		return
+	}
+	out, err := s.config.Apps.InspectImage(r.Context(), input)
+	if err != nil {
+		s.writeAppError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, out)
 }
 
 // writeAppError 只向用户返回受控错误，数据库与连接内部信息留在服务日志。

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -32,6 +33,13 @@ func TestXFSDataQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	extra := filepath.Join(root, "apps", id1, "volumes", strings.Repeat("a", 64))
+	if err = os.MkdirAll(extra, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(extra, "restored"), make([]byte, 2<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
 	seed := filepath.Join(dir1, "existing")
 	if err = os.WriteFile(seed, make([]byte, 8<<20), 0600); err != nil {
 		t.Fatal(err)
@@ -55,7 +63,7 @@ func TestXFSDataQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	area, err := q.Usage(id1, dir1)
-	if err != nil || area.Source != "xfs" || area.UsedBytes == nil || *area.UsedBytes < 8<<20 || area.LimitBytes == nil || *area.LimitBytes != 32<<20 || area.LimitInodes == nil || *area.LimitInodes != 100000 {
+	if err != nil || area.Source != "xfs" || area.UsedBytes == nil || *area.UsedBytes < 10<<20 || area.LimitBytes == nil || *area.LimitBytes != 32<<20 || area.LimitInodes == nil || *area.LimitInodes != 100000 {
 		t.Fatal("invalid actual quota usage", area, err)
 	}
 	if _, err := q.Usage(id1, dir2); err == nil {
@@ -92,7 +100,7 @@ func TestXFSDataQuota(t *testing.T) {
 		t.Fatal("symlink target was modified", attr, err)
 	}
 
-	full, err := os.Create(filepath.Join(dir1, "fill"))
+	full, err := os.Create(filepath.Join(extra, "fill"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +120,7 @@ func TestXFSDataQuota(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir2, "unaffected"), make([]byte, 1<<20), 0600); err != nil {
 		t.Fatal("other app blocked", err)
 	}
-	if err = os.Remove(filepath.Join(dir1, "fill")); err != nil {
+	if err = os.Remove(filepath.Join(extra, "fill")); err != nil {
 		t.Fatal(err)
 	}
 	if err = q.Ensure(id1, dir1); err != nil {

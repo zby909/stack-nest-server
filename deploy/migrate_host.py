@@ -87,9 +87,11 @@ def files_size(path):
             if not item.isdir() and not item.isfile() and not item.issym() and not item.islnk():
                 raise ValueError("special files are not allowed in data archive")
             if item.issym() or item.islnk():
-                if len(name.parts) < 4 or name.parts[0] != "apps" or name.parts[2] != "data" or not re.fullmatch(r"[a-f0-9-]{36}", name.parts[1]):
+                depth = 3 if len(name.parts) > 3 and name.parts[2] == "data" else 4
+                if (len(name.parts) <= depth or name.parts[0] != "apps" or not re.fullmatch(r"[a-f0-9-]{36}", name.parts[1])
+                        or depth == 4 and (name.parts[2] != "volumes" or not re.fullmatch(r"[0-9a-f]{64}", name.parts[3]))):
                     raise ValueError("links must belong to an application data directory")
-                prefix = "/".join(name.parts[:3]) + "/"
+                prefix = "/".join(name.parts[:depth]) + "/"
                 link = item.linkname
                 if link.startswith("/") or "\\" in link:
                     raise ValueError("absolute links are not portable")

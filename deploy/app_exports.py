@@ -23,11 +23,15 @@ def private_for_api(path, mode):
 
 
 def parts_for(member):
-    """只接受固定 UUID 的 data 子树，应用运行记录及其他目录在边界外。"""
+    """只接受固定 UUID 的主目录与平台分配的附加目录，应用运行记录及其他目录在边界外。"""
     parts = member.name.rstrip("/").split("/")
-    if len(parts) < 3 or parts[0] != "apps" or not APP_ID.fullmatch(parts[1]) or parts[2] != "data":
+    if len(parts) < 3 or parts[0] != "apps" or not APP_ID.fullmatch(parts[1]):
         return None
-    return parts[1], parts[3:]
+    if parts[2] == "data":
+        return parts[1], parts[3:]
+    if parts[2] == "volumes" and len(parts) >= 4 and re.fullmatch(r"[0-9a-f]{64}", parts[3]):
+        return parts[1], [".stacknest-volumes", *parts[3:]]
+    return None
 
 
 class VerifiedReader:
@@ -80,11 +84,11 @@ def build(source, stage, expected):
                     continue
                 safe.linkname = link
             elif member.islnk():
-                prefix = "apps/" + app + "/data/"
-                if not member.linkname.startswith(prefix) or paths.get(member.linkname[len(prefix):]) != "file":
+                target = parts_for(tarfile.TarInfo(member.linkname))
+                if not target or target[0] != app or paths.get("/".join(target[1])) != "file":
                     entry["state"] = "unsupported"
                     continue
-                safe.linkname = member.linkname[len(prefix):]
+                safe.linkname = "/".join(target[1])
             paths[name] = "dir" if member.isdir() else "file" if member.isfile() else "link"
             safe.mode, safe.mtime = member.mode & 0o777, member.mtime
             if allowance < safe.size + 1024:

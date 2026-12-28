@@ -81,7 +81,7 @@ HTTPS 会话使用 Secure、HttpOnly、SameSite 和主机限定 Cookie。应用�
 
 平台的四个服务在 Compose 网络中，每个用户应用另有独立 bridge。Runner 接入应用网络代理请求，应用不接入平台网络，也不发布宿主端口。
 
-只有 Runner 挂载 Docker socket；API 通过私有 Unix socket 请求固定操作。Runner 只管理带本实例标签的资源，不接受任意宿主目录或命令。
+只有 Runner 挂载 Docker socket；API 通过私有 Unix socket 请求固定操作。Runner 只管理带本实例标签的资源，不接受任意宿主目录或宿主命令。自定义 Entrypoint 与 Cmd 只传给目标容器，不经过宿主 shell。
 
 本地镜像包与静态站点分开续传。API 验证整包 SHA-256 后把文件交给队列，Runner 校验单镜像清单、平台、卷、层摘要和展开体积，使用自己的标签重建导入流。原始仓库标签不写入宿主 Docker。配置更新和重建按已部署的镜像 ID 复用。
 
@@ -103,7 +103,7 @@ HTTPS 会话使用 Secure、HttpOnly、SameSite 和主机限定 Cookie。应用�
 
 CPU 与内存由 cgroups 限制，磁盘容量由 XFS Project Quota 限制。
 
-传统 overlay2 的 size 约束容器可写层；Runner 为每应用持久化目录设置容量和 inode 配额。命名卷不会自动受可写层上限约束。
+传统 overlay2 的 size 约束容器可写层；Runner 为每应用的主目录 `data` 与附加目录 `volumes/<目标路径 SHA-256>` 设置同一 XFS 项目编号，共享容量和 inode 配额。命名卷不会自动受可写层上限约束。
 
 配额需要 XFS、ftype=1、prjquota 和匹配的 Docker 存储布局。root 应用也不能通过被 seccomp 禁止的配额属性修改撤销限额。[启用步骤](../deployment/STORAGE_QUOTAS.md)
 

@@ -193,7 +193,7 @@ func (r *Runner) readSavedImage(ctx context.Context, src io.ReaderAt, size int64
 	image.config, err = parts[entry.Config].metadata(src)
 	var config struct {
 		Os, Architecture string
-		Config           struct{ Volumes map[string]any }
+		Config           imageConfig
 		RootFS           struct {
 			Type    string
 			DiffIDs []string `json:"diff_ids"`

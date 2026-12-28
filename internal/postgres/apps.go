@@ -98,6 +98,13 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 			}
 		}
 	}
+	limits, err := transactionLimits(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err = limits.CheckContainer(a.MemoryMiB, a.CPUs); err != nil {
+		return err
+	}
 	// 更新期间保留旧版与候选版中较大的额度，失败恢复不会占用别人的预算。
 	if !create && a.MemoryMiB < oldMemory && activeSealed != "" {
 		a.MemoryMiB = oldMemory
