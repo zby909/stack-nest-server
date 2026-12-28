@@ -1,6 +1,6 @@
 ---
 name: stacknest-deploy
-description: "使用 StackNest 部署静态网站，或为已创建的 Docker 应用在本地构建并上传镜像包、更新仓库镜像。支持空应用首次部署、续传和结果查询。用于部署到 StackNest 或接入自动部署，不用于安装平台。"
+description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进程应用、部署静态网站或 Docker 应用。支持镜像包上传、仓库镜像更新、空应用首次部署、自动部署、续传和结果查询。不用于安装平台。"
 ---
 
 # StackNest 部署
@@ -10,7 +10,8 @@ description: "使用 StackNest 部署静态网站，或为已创建的 Docker �
 ## 选择流程
 
 - HTML / HTM / ZIP / RAR、静态构建产物：读 [静态站点](references/static.md)。默认生成预览；用户明确要求上线时发布该次确切版本，不重复确认。
-- Docker 空应用首次部署、本地打包上传、更新镜像或查询状态时读 [Docker 应用](references/docker.md)。先用 `app status` 确认允许的镜像来源。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
+- 为 StackNest 编写 Dockerfile、构建或检查镜像时，先读 [Docker 应用](references/docker.md) 的「单镜像制作规范」。仅制作镜像时按目标端口和持久化目录适配，无需 Token 或安装 CLI，不推送、不部署。
+- Docker 首次部署、上传、更新或查询时读 [Docker 应用](references/docker.md)。先用 `app status` 核对镜像来源、端口、健康路径和持久化目录。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
 - 仅配置客户端：验证连接和绑定目标后结束，不上传或部署。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别；两个都拒绝认证时修复凭据，不猜目标。
 - 用户要求更新本 Skill 时，从[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)同步到当前安装目录，保留已有的 `references/local-config.md`（含平台预填地址和私有配置）。
 
