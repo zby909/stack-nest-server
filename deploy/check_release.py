@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """在隔离容器中验证真实浏览器发布链路，邮件只发到临时 TLS 收件箱。"""
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -23,6 +24,48 @@ def run(args, env, stage, timeout=180, cwd=None):
     return result.stdout
 
 
+# build_app_archives 只把本地验收程序放入构建上下文，导出后移除原镜像，让 Runner 必须从包导入。
+def build_app_archives(root, work, project, env):
+    context = work / "smoke-http"
+    context.mkdir()
+    build = ["go", "build", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o"]
+    run(build + [str(work / "stacknest-deploy"), "./cmd/stacknest-deploy"],
+        dict(env, CGO_ENABLED="0"), "release deployment CLI build", 300, cwd=root)
+    run(build + [str(context / "smoke-http"), "./deploy/smoke-http"],
+        dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64"), "smoke HTTP build", 300, cwd=root)
+    base = (root / "deploy/smoke-http/Dockerfile").read_text(encoding="utf-8")
+    for version in ("v1", "v2", "bad"):
+        tag = project + "-http:" + version
+        (context / "Dockerfile").write_text(
+            base + '\nVOLUME ["/app/cache", "/app/data"]\n' +
+            f'ENV APP_VERSION={version} APP_FAIL={int(version == "bad")}\n', encoding="utf-8")
+        run(["docker", "build", "--load", "--network=none", "--platform=linux/amd64", "--provenance=false",
+             "--label", "io.stacknest.release-smoke=" + project, "-t", tag, str(context)],
+            env, "build smoke image " + version)
+        run(["docker", "save", "-o", str(work / (version + ".tar")), tag], env, "docker save " + version)
+        run(["docker", "image", "rm", tag], env, "remove local build " + version)
+
+
+# cleanup_app_resources 在 Compose 退出后兜底回收独立应用资源。实例标签来自本次随机项目的数据卷名。
+def cleanup_app_resources(project, env):
+    instance = hashlib.sha256((project + "_stacknest-data").encode()).hexdigest()[:12]
+    owner = "io.stacknest.instance=" + instance
+    failures = []
+    for kind, label, flags in (("container", owner, ["-f", "-v"]), ("network", owner, []),
+                               ("image", "io.stacknest.release-smoke=" + project, ["--no-prune"])):
+        query = ["docker", kind, "ls", "--quiet", "--no-trunc", "--filter", "label=" + label]
+        if kind == "container":
+            query.append("--all")
+        try:
+            ids = set(run(query, env, "list smoke " + kind).split())
+            if ids:
+                run(["docker", kind, "rm", *flags, *sorted(ids)], env, "remove smoke " + kind, 120)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            failures.append(kind)
+    if failures:
+        raise RuntimeError("Smoke cleanup failed for " + ", ".join(failures))
+
+
 # browser_check 从真实界面走完整发布链路；只传递本次隔离实例的地址和虚构归档。
 def browser_check(root, work, port, mailbox_port, env):
     web = root.parent / "web"
@@ -30,7 +73,8 @@ def browser_check(root, work, port, mailbox_port, env):
     if not pnpm or not (web / "scripts/release.config.ts").is_file():
         raise RuntimeError("Release browser check requires the matching web checkout and pnpm")
     browser_env = dict(env, STACKNEST_SMOKE_BASE_URL="http://localhost:" + str(port),
-                       STACKNEST_SMOKE_MAILBOX_URL="http://127.0.0.1:" + str(mailbox_port))
+                       STACKNEST_SMOKE_MAILBOX_URL="http://127.0.0.1:" + str(mailbox_port),
+                       STACKNEST_SMOKE_APP_DIR=str(work))
     for version, color in ((1, "200,10,20"), (2, "10,20,200")):
         archive = work / ("version-" + str(version) + ".zip")
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as target:
@@ -43,7 +87,10 @@ def browser_check(root, work, port, mailbox_port, env):
                 target.writestr("padding.bin", bytes(5 * 1024 * 1024), compress_type=zipfile.ZIP_STORED)
         browser_env["STACKNEST_SMOKE_ZIP_" + str(version)] = str(archive)
     output = run([pnpm, "exec", "playwright", "test", "--config", "scripts/release.config.ts"],
-                 browser_env, "real browser release lifecycle", 180, cwd=web)
+                 browser_env, "real browser release lifecycle", 540, cwd=web)
+    # 两仓分别检出，旧版浏览器脚本即使静态回归通过也不能跳过 Docker 生命周期。
+    if not (work / "docker-lifecycle.ok").is_file():
+        raise RuntimeError("Docker lifecycle check missing from matching web checkout")
     print(output[-2000:])
 
 
@@ -121,6 +168,7 @@ volumes:
                    "-f", str(root / "compose.release.yaml"), "-f", str(root / "compose.ssh.yaml"),
                    "-f", str(override)]
         try:
+            build_app_archives(root, work, project, env)
             run(["docker", "build", "-f", str(root / "deploy/smoke-mail/Dockerfile"), "-t", mailbox_image, str(root)],
                 env, "test mailbox build", 300)
             run(compose + ["config", "--quiet"], env, "isolated Compose validation")
@@ -149,7 +197,6 @@ volumes:
                 raise RuntimeError("database migrations did not complete")
             raw = run(compose + ["port", "release-mail", "8025"], env, "test mailbox port")
             browser_check(root, work, port, int(raw.strip().rsplit(":", 1)[1]), env)
-            print("Release check passed: real browser login, chunk upload, preview, publish, update and rollback; API, PostgreSQL, SMTP, Nginx and Runner")
         except Exception:
             # 仅本次随机项目的测试日志；这里从不读取真实实例的配置或日志。
             logs = subprocess.run(compose + ["logs", "--no-color", "--tail", "20"],
@@ -160,7 +207,12 @@ volumes:
             try:
                 run(compose + ["down", "--volumes", "--remove-orphans"], env, "isolated resource cleanup", 120)
             finally:
-                subprocess.run(["docker", "image", "rm", mailbox_image], env=env, capture_output=True, timeout=30)
+                try:
+                    cleanup_app_resources(project, env)
+                finally:
+                    subprocess.run(["docker", "image", "rm", mailbox_image], env=env, capture_output=True, timeout=30)
+    print("Release check passed: browser login, static publishing and rollback, Docker save preflight, "
+          "upload, persistence, failure recovery and rollback, API, PostgreSQL, SMTP, Nginx and Runner")
 
 
 # main 只接收待发布镜像前缀及版本，测试数据不来自真实实例。

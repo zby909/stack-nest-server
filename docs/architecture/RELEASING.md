@@ -51,6 +51,23 @@ git push origin v1.0.0
 
 首次发布后确认三个包均为 Public，验证未登录拉取。流程不会部署使用者的服务器。
 
+## 隔离发布冒烟
+
+在 Linux amd64 测试机或 CI 使用配套的 `server/` 与 `web/` 检出目录。准备 Go、Docker Engine、Buildx、Compose 和[浏览器测试依赖](DEVELOPMENT.md#部署工具检查)。为 `stacknest-app`、`stacknest-web`、`stacknest-migrate` 准备同一前缀、版本和实际提交号的本地镜像。从 `server/` 运行现有入口，替换示例前缀和版本。
+
+```bash
+python3 deploy/check_release.py --image-prefix local --version v1.10.0
+```
+
+脚本创建随机 Compose 项目，沿用独立数据库、临时 TLS 邮箱、回环 Nginx 和 Runner。它编译当前源码的 `stacknest-deploy` 和 [smoke-http](../../deploy/smoke-http/main.go)，本地构建三个单镜像包，执行 `docker save` 后移除构建标签。Runner 通过真实上传和导入获得镜像。
+
+1. 浏览器完成静态站点回归后，复用登录会话创建空应用和仅允许上传的临时 Token。每次 `app check` 和 `app deploy --file` 都指定同一份归档和应用基线代次。
+2. v1 经匿名 HTTP 入口将计数从 0 写到 1。v2 从附加持久化目录 `/app/data` 读到 1，再写到 2。两个版本的镜像编号应不同。
+3. 故障版通过预检，在启动时主动退出。CLI 须返回非零，失败代次须有对应的启动日志和失败记录。原 v2 容器恢复后，匿名入口仍应返回 v2 和计数 2。
+4. 在 `GET /api/apps/{id}/deployments` 核对 `rollback` 指向 v1 的原始代次、镜像引用和镜像编号。通过管理会话提交 `POST /api/apps/{id}/rollback`，`expectedGeneration` 使用失败代次，`targetGeneration` 使用 v1 代次。收到 202 后只等待新代次，确认运行镜像回到 v1，计数仍为 2。
+
+结束时撤销临时 Token，删除测试应用，等待管理接口和匿名入口均返回 404。浏览器脚本在本轮临时目录写入完成标记，配套 Web 脚本缺失该步骤时发布检查会失败。编排脚本销毁本次 Compose 项目和数据卷，按本次实例标签和镜像标签清理残留容器、网络和镜像。
+
 ## 重试
 
 | 失败阶段               | 处理                             |

@@ -22,16 +22,47 @@ Token 原文只显示一次，默认 30 天有效，最多保留 10 个，可随
 
 按 [CLI 下载与校验](README.md#下载-cli)准备工具。将 `STACKNEST_URL` 设为管理端 HTTPS 地址，本机 SSH 隧道也可使用 `http://localhost:18080`。
 
-直接上传需要 v1.5.0 或更新版本的 CLI 和平台。本地构建前检查 `.dockerignore`，将 Token、密钥和导出的镜像包放在构建目录外。
+### 镜像包部署前检查
+
+v1.10.0+ CLI 的 `app deploy --file` 默认在上传前执行本地预检。直接部署时无需另跑 `app check`。预检复用部署已查询的应用状态和已打开的文件，不额外发送请求。遇到阻断会在创建上传前退出，端口警告写入标准错误，标准输出仍保留给部署回执。
+
+只需要检查时，使用 `stacknest-deploy app check --file app.tar [--expected-generation N]`。它使用应用 Token 查询 `app status`，随后在本地解析归档，不上传、不部署，也不修改应用配置。已有 `.tar` 时无需 Docker。管理端需提供 `canUploadImage`，缺少明确上传授权时预检会停止。
+
+先核对 `appId` 和 `generation`。以下示例假设代次为 7，请替换为实际值。省略 `--expected-generation` 时检查当前代次，指定时须为正整数。直接上传需要 v1.5.0 或更新版本的 CLI 和平台。本地构建前检查 `.dockerignore`，将 Token、密钥和导出的镜像包放在构建目录外。已有镜像包可跳过构建和导出。
 
 ```bash
 stacknest-deploy app status --token-file /私有目录/app.token
 docker build --platform linux/amd64 -t myapp:v1 .
 docker save -o ../myapp.tar myapp:v1
-stacknest-deploy app deploy --file ../myapp.tar --token-file /私有目录/app.token
 ```
 
-上传中断时，用原文件和输出中的 `--expected-generation`、`--request-id` 续传。任务已提交则直接等待该代次。
+只读预检和正式部署选用对应命令。需要独立 JSON 报告时执行以下命令。
+
+```bash
+stacknest-deploy app check --file ../myapp.tar --expected-generation 7 --token-file /私有目录/app.token
+```
+
+标准输出为 JSON。脚本应同时检查退出码、`ok`、`appId` 和 `generation`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `blockers` | 阻断项数组，每项有 `code` 和 `message`。有阻断时 `ok` 为 `false`，退出码为 1，参数或连接配置错误为 2。 |
+| `warnings` | 建议数组，格式相同。未声明 TCP 端口或声明不含应用端口只给出建议。仅有建议时退出码为 0。 |
+| `archiveBytes`、`image.sizeBytes` | 前者是本地归档字节数，后者是所有层解压后的 tar 字节总量。目标或文件检查提前失败时会省略尚未取得的字段。 |
+| `port`、`image.ports`、`image.volumes` | 应用端口、镜像声明的 TCP 端口和卷。每个声明卷须精确匹配 `dataPath` 或 `extraDataPaths` 之一。`/data` 无法覆盖声明的 `/data/db`。 |
+| `runtimeVerified` | 恒为 `false`。预检无法确认进程监听、健康路径、目录可写性、服务器剩余空间或迁移兼容性。 |
+
+预检支持单个 Linux amd64 镜像的 `docker save` tar。经典布局和 OCI blob 布局都须包含根 `manifest.json`。归档、普通或 gzip 层解压总量、文件逻辑大小总量各限 2 GiB，文件名最长 200 字节。最多 125 层，清单和配置各限 1 MiB。空层镜像也需声明 `rootfs.type` 为 `layers`，`diff_ids` 数量须与层数相符。允许多层引用同一个 OCI blob，每次引用分别计量。重复文件名、多个镜像、引用缺失、危险路径或超限元数据会阻断。服务端仍会校验层摘要、授权和代次，并执行实际导入和就绪检查。
+
+### 正式部署
+
+确认目标和权限后，使用同一文件、Token 和已核对的代次部署。若应用正在执行任务或代次已变，先查明原因，不要自动覆盖新版本。部署 Token 无法修改端口或挂载目录，需要调整时请在管理台处理。
+
+```bash
+stacknest-deploy app deploy --file ../myapp.tar --expected-generation 7 --token-file /私有目录/app.token
+```
+
+上传中断时，用原文件和输出中的 `--expected-generation`、`--request-id` 续传。原代次上的续传仍做预检。提交结果不明且当前代次已前进一代时，原请求可按原基线尝试取回回执，服务端会重新核对权限和请求归属。已确认提交的任务直接等待该代次。
 
 仓库来源改用以下命令。
 

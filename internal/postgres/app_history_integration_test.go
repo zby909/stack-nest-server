@@ -59,9 +59,9 @@ func TestAppHistoryIntegration(t *testing.T) {
 		if i == 10 {
 			message = "startup failed [已隐藏]"
 		}
-		result := containerapp.Result{State: "running", ImageID: "sha256:fixture"}
+		result := containerapp.Result{State: "running", ImageID: fmt.Sprintf("sha256:%064x", 1)}
 		if i == 0 || i == 10 {
-			result.ImageID = fmt.Sprintf("sha256:fixture-%d", i)
+			result.ImageID = fmt.Sprintf("sha256:%064x", i)
 		}
 		if err = s.CompleteApp(ctx, a, result, message); err != nil {
 			t.Fatal(err)
@@ -105,8 +105,12 @@ func TestAppHistoryIntegration(t *testing.T) {
 		t.Fatal("invalid completion time")
 	}
 	history, err := s.AppImageHistory(ctx)
-	if err != nil || len(history[id]) != 2 || history[id][0].Image != "example/app:v11" || history[id][1].ImageID != "sha256:fixture-0" {
+	if err != nil || len(history[id]) != 2 || history[id][0].Image != "example/app:v11" || history[id][1].ImageID != fmt.Sprintf("sha256:%064x", 0) {
 		t.Fatal("previous successful image lost or failed image retained", history[id], err)
+	}
+	target, err := s.PreviousAppImage(ctx, id, history[id][0].ImageID)
+	if err != nil || target == nil || target.Generation != 1 || target.ImageID != history[id][1].ImageID {
+		t.Fatal("missing older rollback target", target, err)
 	}
 	if size, err := s.DatabaseSize(ctx); err != nil || size <= 0 {
 		t.Fatal("database measurement", size, err)

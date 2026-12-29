@@ -110,10 +110,16 @@ func TestSecretsBindIdentity(t *testing.T) {
 
 type testStore struct {
 	DomainStore
+	previous  *RollbackTarget
 	value     App
 	completed App
 	result    Result
 	message   string
+}
+
+// PreviousAppImage 模拟当前应用保留的上一镜像。
+func (s *testStore) PreviousAppImage(context.Context, string, string) (*RollbackTarget, error) {
+	return s.previous, nil
 }
 
 // AppImageHistory 默认没有可回收的历史镜像。

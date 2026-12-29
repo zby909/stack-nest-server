@@ -17,21 +17,21 @@ import (
 	"stacknest/server/internal/storage"
 )
 
-// UploadApplication 绑定文件、凭据、应用和版本后传片。中断后同一基线和原文件可以继续。
+const maxAppImageBytes int64 = 2 << 30
+
+// validAppArchiveFile 让预检和上传使用相同的文件类型、扩展名和大小限制。
+func validAppArchiveFile(name string, stat os.FileInfo) bool {
+	return stat.Mode().IsRegular() && strings.EqualFold(filepath.Ext(name), ".tar") && stat.Size() > 0 && stat.Size() <= maxAppImageBytes && len(name) <= 200
+}
+
+// UploadApplication 在原基线上先检查再传片，已经提交的同一请求仍可按原基线取回回执。
 func (c *Client) UploadApplication(ctx context.Context, file string, expected int64, requestID string, progress io.Writer) (Application, error) {
-	f, err := os.Open(file)
+	f, stat, err := openAppArchive(file)
 	if err != nil {
 		return Application{}, err
 	}
 	defer f.Close()
-	stat, err := f.Stat()
-	if err != nil {
-		return Application{}, err
-	}
 	name := filepath.Base(file)
-	if !stat.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(name), ".tar") || stat.Size() < 1 || stat.Size() > 2<<30 || len(name) > 200 {
-		return Application{}, errors.New("请选择 docker save 导出的单个 .tar 镜像包，最大 2 GiB，文件名最长 200 字节")
-	}
 	current, err := c.Application(ctx, 0)
 	if err != nil {
 		return Application{}, err
@@ -48,9 +48,19 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 	if current.Generation == expected && (current.Status == "pending" || current.Status == "deploying") {
 		return Application{}, errors.New("应用正在执行任务，请稍后再试")
 	}
+	// 显式 request-id 在原代次也可能创建新上传。只有已前进一代的回执重试跳过扫描。
+	if current.Generation == expected {
+		if err := c.checkBeforeUpload(ctx, current, f, stat, progress); err != nil {
+			return Application{}, err
+		}
+	}
 	h := sha256.New()
-	if _, err = storage.Copy(ctx, nil, h, io.LimitReader(f, stat.Size()), 0); err != nil {
+	n, err := storage.Copy(ctx, nil, h, io.NewSectionReader(f, 0, stat.Size()), 0)
+	if err != nil {
 		return Application{}, err
+	}
+	if n != stat.Size() || !archiveUnchanged(f, stat) {
+		return Application{}, errors.New("镜像包在计算摘要期间发生变化，未上传")
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
 	if requestID == "" {
@@ -65,6 +75,10 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 	var status Status
 	if err = c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"uploads", body, nil, &status) }); err != nil {
 		return Application{}, err
+	}
+	// 代次已前进时只允许取回原回执，不能按旧基线开启或续传未完成的分片。
+	if current.Generation != expected && status.Offset != stat.Size() {
+		return Application{}, errors.New("应用代次已变化，未找到完整上传回执，请核对原请求")
 	}
 	if err = c.sendChunks(ctx, f, meta, &status, progress); err != nil {
 		return Application{}, fmt.Errorf("镜像包传输中断，使用原文件和 --expected-generation %d --request-id %s 继续：%w", expected, requestID, err)

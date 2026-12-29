@@ -1,6 +1,6 @@
 ---
 name: stacknest-deploy
-description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进程应用、部署静态网站或 Docker 应用。支持镜像包上传、仓库镜像更新、空应用首次部署、自动部署、续传和结果查询。不用于安装平台。"
+description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进程应用、部署静态网站或 Docker 应用。支持镜像包部署前检查、上传、仓库镜像更新、空应用首次部署、自动部署、续传和结果查询。不用于安装平台。"
 ---
 
 # StackNest 部署
@@ -11,14 +11,15 @@ description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进�
 
 - HTML / HTM / ZIP / RAR、静态构建产物：读 [静态站点](references/static.md)。默认生成预览；用户明确要求上线时发布该次确切版本，不重复确认。
 - 为 StackNest 编写 Dockerfile、构建或检查镜像时，先读 [Docker 应用](references/docker.md) 的「单镜像制作规范」。仅制作镜像时按目标端口和持久化目录适配，无需 Token 或安装 CLI，不推送、不部署。
-- Docker 首次部署、上传、更新或查询时读 [Docker 应用](references/docker.md)。先用 `app status` 核对镜像来源、端口、健康路径和持久化目录。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
+- 只需核对镜像包与指定应用是否匹配时，读 [Docker 应用](references/docker.md)，用 `app status` 确认目标和代次，再执行 `app check --file app.tar --expected-generation N`。报告阻断项、建议和未验证的运行条件后结束，不上传、不部署。
+- Docker 首次部署、上传、更新或查询时读 [Docker 应用](references/docker.md)。核对镜像来源、端口、健康路径和持久化目录。已获部署授权时，v1.10.0+ CLI 直接运行 `app deploy --file`，上传前会自动预检，无需另跑 `app check`。阻断时停止。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
 - 仅配置客户端：验证连接和绑定目标后结束，不上传或部署。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别；两个都拒绝认证时修复凭据，不猜目标。
 - 用户要求更新本 Skill 时，从[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)同步到当前安装目录，保留已有的 `references/local-config.md`（含平台预填地址和私有配置）。
 
 ## 连接与本机配置
 
 1. 读取 [本机配置](references/local-config.md)。依次使用本次指定的地址、项目配置或 `STACKNEST_URL`、已绑定的管理端、平台预填的默认管理端。有地址就不再询问。不同管理端之间不复用 Token；地址与凭据绑定冲突时先停止核对。依次检查已配置的 CLI、PATH 和下方默认位置，不遍历其他项目寻找凭据。
-2. 用 `version`、`--help` 检查 CLI 和平台兼容性。静态上传需 `v1.0.0-rc.2+`，替换草稿需 `v1.0.0-rc.4+`，Docker 仓库部署需 `v1.0.0-rc.10+`，本地镜像包部署需 `v1.5.0+`，空应用首次部署仓库镜像或双来源授权需 `v1.8.0+`。工具缺失或版本过低时按下方步骤安装兼容版本。
+2. 用 `version`、`--help` 检查 CLI 和平台兼容性。静态上传需 `v1.0.0-rc.2+`，替换草稿需 `v1.0.0-rc.4+`，Docker 仓库部署需 `v1.0.0-rc.10+`，本地镜像包部署需 `v1.5.0+`，空应用首次部署仓库镜像或双来源授权需 `v1.8.0+`。独立 `app check` 和 `app deploy --file` 自动预检需 `v1.10.0+` CLI 和可返回 `canUploadImage` 的平台。工具缺失或版本过低时按下方步骤安装兼容版本。
 3. 已有对应的 `STACKNEST_DEPLOY_TOKEN` 时直接使用，不打印凭据值。只询问仍缺少的 Token 文件路径或管理端地址。CLI 缺失时按下方规则安装。**不用索要项目名称或 slug**；目标由 Token 查询识别。
 4. 静态执行 `status`，读取 `id / slug / siteUrl`；Docker 执行 `app status`，读取 `appId / slug / url`。展示识别结果即可；只有与用户明确目标或保存的身份不符、或多个凭据无法选择时才澄清。Token 只绑定一个已有资源，静态和应用凭据不能混用。
 5. 配置验证后，在私有安装副本的 `references/local-config.md` 或用户指定私有位置，记录 CLI 路径、URL、资源类型、ID、slug、访问地址和 Token 文件路径。保留其他资源记录，不保存 Token 原文。受 Git 跟踪的模板不写本机配置；没有可写私有位置或用户要求仅本次使用时不保存，也不阻断已授权操作。

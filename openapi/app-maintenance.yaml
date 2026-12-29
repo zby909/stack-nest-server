@@ -150,8 +150,44 @@ paths:
                 required: [deployments]
                 properties:
                   deployments: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/Deployment'}}
+                  rollback:
+                    type: object
+                    description: 上一份成功使用的不同镜像，可能早于可见的十条记录。执行时再确认本机镜像可用。
+                    required: [generation, image, imageId]
+                    properties:
+                      generation: {type: integer, format: int64}
+                      image: {type: string}
+                      imageId: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
         '401': {description: 未登录}
         '404': {description: 应用不存在或无权访问}
+  /api/apps/{id}/rollback:
+    post:
+      description: 应用所有者或管理员同源确认回退。沿用当前有效配置与数据，按保留的镜像 ID 重新部署并启动。
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedGeneration, targetGeneration]
+              properties:
+                expectedGeneration: {type: integer, format: int64, minimum: 1}
+                targetGeneration: {type: integer, format: int64, minimum: 1}
+      responses:
+        '202':
+          description: 已排队
+          content:
+            application/json:
+              schema: {$ref: './components.yaml#/components/schemas/AppView'}
+        '400': {description: 请求无效}
+        '401': {description: 未登录}
+        '403': {description: 同源验证失败}
+        '404': {description: 应用不存在或无权访问}
+        '409': {description: 应用忙、代次变化或无可回退镜像}
+        '503': {description: 运行器不可用}
   /api/apps/images:
     get:
       description: 仅超管可按需查询宿主镜像空间。合计为 Docker 镜像层大小；单项逻辑大小包含共享层，不能累加为可回收空间。部署或备份期间可能返回冲突。

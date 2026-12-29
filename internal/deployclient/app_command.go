@@ -17,12 +17,15 @@ import (
 const appHelp = `StackNest Docker 应用自动部署
 
   stacknest-deploy app status [--generation N]
+  stacknest-deploy app check --file app.tar [--expected-generation N]
   stacknest-deploy app deploy --image 仓库:标签或仓库@sha256:摘要 [--no-wait]
-  stacknest-deploy app deploy --file app.tar [--no-wait]
+  stacknest-deploy app deploy --file app.tar [--expected-generation N] [--no-wait]
   stacknest-deploy app wait --generation N
 
 使用应用专属 Token：STACKNEST_DEPLOY_TOKEN 或 --token-file；地址：STACKNEST_URL 或 --url。
-deploy 更新正式应用。用 app status 查看权限，空应用可按授权任选一种方式首次部署。
+check 只查询应用状态并在本地检查镜像包，不上传、不部署、不调用 Docker。JSON 中 blockers 阻断，warnings 仅提示，未验证运行时。
+deploy 更新正式应用。--file 上传前自动执行相同本地预检，无需另跑 app check。阻断时不上传，端口警告写入标准错误。
+用 app status 查看权限，空应用可按授权任选一种方式首次部署。
 canDeployImage 对应 --image，已有仓库时只能更新同一仓库的版本。
 canUploadImage 对应 --file，使用 docker save 导出的单个 Linux amd64 .tar，最大 2 GiB。切换到镜像包会清除仓库凭据。
 默认等待最多 75 分钟，--timeout 可调整；超时或 Ctrl+C 不会取消已提交任务。
@@ -55,6 +58,9 @@ func appMain(ctx context.Context, args []string, out, stderr io.Writer) int {
 		return 0
 	}
 	action := args[0]
+	if action == "check" {
+		return appCheckMain(ctx, args[1:], out, stderr)
+	}
 	fs := flag.NewFlagSet("stacknest-deploy app "+action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	base := fs.String("url", os.Getenv("STACKNEST_URL"), "管理端地址")

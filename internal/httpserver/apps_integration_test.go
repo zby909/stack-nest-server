@@ -334,6 +334,67 @@ func TestContainerAppsIntegration(t *testing.T) {
 	if err = store.CompleteApp(ctx, recovered, containerapp.Result{ContainerID: "aaaaaaaaaaaa", State: "exited"}, ""); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("rollback", func(t *testing.T) {
+		actor := containerapp.Actor{ID: owner.ID, Email: owner.Email}
+		input := containerapp.Input{Name: "Rollback", Slug: "rollback", Spec: containerapp.Spec{Image: "example/rollback:latest", Port: 3000, MemoryMiB: 64, CPUs: 0.5, DataPath: "/data"}}
+		id := ""
+		// 同一标签两次部署得到不同内容，回退时必须使用第一份的编号。
+		ids := []string{"sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)}
+		for i, image := range ids {
+			a, e := apps.Save(ctx, id, actor, input, int64(i))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if i == 0 {
+				id = a.ID
+				defer db.Exec("DELETE FROM container_apps WHERE id=$1", id)
+			}
+			job, e := store.ClaimApp(ctx)
+			if e != nil || job.ID != id || job.RollbackImageID != "" {
+				t.Fatal("claim", e)
+			}
+			job.ActiveSealed = job.Sealed
+			if e = store.CompleteApp(ctx, job, containerapp.Result{ContainerID: "bbbbbbbbbbbb", ImageID: image, State: "running"}, ""); e != nil {
+				t.Fatal(e)
+			}
+		}
+		base := "/api/apps/" + id
+		var view struct {
+			Rollback *containerapp.RollbackTarget `json:"rollback"`
+		}
+		resp := call("GET", base+"/deployments", "", adminCookie, "")
+		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &view) != nil || view.Rollback == nil || view.Rollback.Generation != 1 || view.Rollback.ImageID != ids[0] {
+			t.Fatal("rollback history", resp.Body.String())
+		}
+		const valid = `{"expectedGeneration":2,"targetGeneration":1}`
+		const origin = "http://localhost:8080"
+		for _, c := range []struct {
+			cookie       *http.Cookie
+			origin, body string
+			want         int
+		}{
+			{nil, origin, valid, 401}, {ownerCookie, "https://other.example", valid, 403}, {foreignCookie, origin, valid, 404},
+			{ownerCookie, origin, `{"expectedGeneration":2,"targetGeneration":1,"image":"other/app"}`, 400},
+			{ownerCookie, origin, `{"expectedGeneration":1,"targetGeneration":1}`, 409},
+			{ownerCookie, origin, `{"expectedGeneration":2,"targetGeneration":2}`, 409},
+			{ownerCookie, origin, valid, 202}, {ownerCookie, origin, valid, 409},
+		} {
+			if got := call("POST", base+"/rollback", c.body, c.cookie, c.origin); got.Code != c.want {
+				t.Fatalf("rollback want %d got %d %s", c.want, got.Code, got.Body.String())
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if i == 1 {
+				if e := store.RecoverApps(ctx); e != nil {
+					t.Fatal(e)
+				}
+			}
+			job, e := store.ClaimApp(ctx)
+			if e != nil || job.ID != id || job.Generation != 3 || job.RollbackImageID != ids[0] || job.ImageID != ids[1] {
+				t.Fatal("lost pinned rollback after claim", i, e)
+			}
+		}
+	})
 	// 并发创建由数据库事务保证总额，不能因为页面同时提交而超配。
 	quota := make(chan error, 2)
 	actor := containerapp.Actor{ID: owner.ID, Email: owner.Email}

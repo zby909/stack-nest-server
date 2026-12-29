@@ -77,6 +77,8 @@ type Input struct {
 
 // App 在数据库保存配置密文，公开接口仅返回非敏感配置。
 type App struct {
+	// RollbackImageID 仅在入队和领取回退任务时使用，不覆盖失败恢复所需的当前镜像。
+	RollbackImageID       string    `json:"-"`
 	ExtraDataPaths        []string  `json:"extraDataPaths,omitempty"`
 	HasCmd                bool      `json:"hasCmd,omitempty"`
 	HasEntrypoint         bool      `json:"hasEntrypoint,omitempty"`
@@ -145,12 +147,13 @@ type Usage struct {
 
 // Operation 只表达平台允许的生命周期操作。
 type Operation struct {
-	Limits     *Limits `json:"limits,omitempty"`
-	ID         string  `json:"id"`
-	Generation int64   `json:"generation"`
-	Action     string  `json:"action"`
-	ImageID    string  `json:"imageId,omitempty"`
-	Spec       Spec    `json:"spec"`
+	RollbackImageID string  `json:"rollbackImageId,omitempty"`
+	Limits          *Limits `json:"limits,omitempty"`
+	ID              string  `json:"id"`
+	Generation      int64   `json:"generation"`
+	Action          string  `json:"action"`
+	ImageID         string  `json:"imageId,omitempty"`
+	Spec            Spec    `json:"spec"`
 }
 
 // Runtime 将 Docker 权限收敛在独立运行器的几个固定操作中。
@@ -176,6 +179,7 @@ type Store interface {
 	UserAppLimits(context.Context, string, string) (UserLimitsView, error)
 	UpdateUserAppLimits(context.Context, UserLimitsUpdate) (UserLimitsView, error)
 	AppDeployments(context.Context, string) ([]Deployment, error)
+	PreviousAppImage(context.Context, string, string) (*RollbackTarget, error)
 	AppImageHistory(context.Context) (map[string][]Deployment, error)
 	Apps(context.Context, Actor) ([]App, error)
 	App(context.Context, string, Actor) (App, error)

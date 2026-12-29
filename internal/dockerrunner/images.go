@@ -21,6 +21,26 @@ type imageInfo struct {
 	Config           imageConfig
 }
 
+// deploymentImage 回退仅使用确认过的本机内容编号，缺失时禁止重新拉取同名标签。
+func (r *Runner) deploymentImage(ctx context.Context, op containerapp.Operation) (imageInfo, error) {
+	if id := op.RollbackImageID; id != "" {
+		var image imageInfo
+		r.stage(ctx, "verifying")
+		if op.Action != "deploy" || !containerapp.ValidImageID(id) {
+			return image, errors.New("回退镜像编号无效")
+		}
+		if err := r.engine.call(ctx, "GET", "/images/"+url.PathEscape(id)+"/json", nil, &image); err != nil || image.ID != id {
+			return image, errors.New("无法读取本机保留的上一版镜像，请确认镜像仍可用")
+		}
+		return image, r.validateImage(image, op.Spec)
+	}
+	pinned := ""
+	if _, local := containerapp.ArchiveID(op.Spec.Image); local || op.Action == "start" || op.Action == "restart" {
+		pinned = op.ImageID
+	}
+	return r.pull(ctx, op.Spec, pinned)
+}
+
 // pull 在拉取期间持续检查 Docker 文件系统，错误消息不携带仓库凭据。
 func (r *Runner) pull(ctx context.Context, spec containerapp.Spec, pinned string) (value imageInfo, pullErr error) {
 	if id, ok := containerapp.ArchiveID(spec.Image); ok {

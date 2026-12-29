@@ -15,12 +15,36 @@ func (s *Server) GetAppDeployments(w http.ResponseWriter, r *http.Request) {
 	if !s.appsReady(w) {
 		return
 	}
-	items, err := s.config.Apps.History(r.Context(), r.PathValue("id"), s.appActor(r))
+	items, target, err := s.config.Apps.History(r.Context(), r.PathValue("id"), s.appActor(r))
 	if err != nil {
 		s.writeAppError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"deployments": items})
+	result := map[string]any{"deployments": items}
+	if target != nil {
+		result["rollback"] = target
+	}
+	writeJSON(w, 200, result)
+}
+
+// RollbackApp 仅接受登录管理端对具体应用和目标代次的确认。
+func (s *Server) RollbackApp(w http.ResponseWriter, r *http.Request) {
+	if !s.appsReady(w) {
+		return
+	}
+	var input struct {
+		ExpectedGeneration int64 `json:"expectedGeneration"`
+		TargetGeneration   int64 `json:"targetGeneration"`
+	}
+	if !readAppJSON(w, r, &input) {
+		return
+	}
+	app, err := s.config.Apps.Rollback(r.Context(), r.PathValue("id"), s.appActor(r), input.ExpectedGeneration, input.TargetGeneration)
+	if err != nil {
+		s.writeAppError(w, r, err)
+		return
+	}
+	writeJSON(w, 202, s.appResponse(r, app))
 }
 
 // appImagesUser 在处理请求前验证超管，宿主镜像清单不向普通管理员开放。

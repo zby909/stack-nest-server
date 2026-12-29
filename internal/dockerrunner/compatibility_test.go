@@ -12,6 +12,33 @@ import (
 	"testing"
 )
 
+// TestRollbackPinnedImage 遗失、内容不符或挂载不兼容时失败，不能重新拉取历史标签。
+func TestRollbackPinnedImage(t *testing.T) {
+	id := "sha256:" + strings.Repeat("a", 64)
+	for _, c := range []struct {
+		code           int
+		actual, volume string
+		ok             bool
+	}{
+		{200, id, "/data", true}, {404, id, "/data", false}, {200, "other", "/data", false}, {200, id, "/other", false},
+	} {
+		r := &Runner{}
+		calls := 0
+		r.engine = &Engine{client: &http.Client{Transport: pullTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/images/"+id+"/json") {
+				t.Errorf("unexpected request %s", req.URL.Path)
+			}
+			body := `{"Id":"` + c.actual + `","Os":"linux","Architecture":"amd64","Size":512,"Config":{"Volumes":{"` + c.volume + `":{}}}}`
+			return &http.Response{StatusCode: c.code, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}}
+		_, err := r.deploymentImage(t.Context(), containerapp.Operation{Action: "deploy", RollbackImageID: id, Spec: containerapp.Spec{Image: "example/app:latest", DataPath: "/data"}})
+		if (err == nil) != c.ok || calls != 1 {
+			t.Fatalf("case %+v calls=%d err=%v", c, calls, err)
+		}
+	}
+}
+
 // TestVolumeIsolation 调整顺序不改变卷归属，旧主目录不变。
 func TestVolumeIsolation(t *testing.T) {
 	id := "11111111-1111-4111-8111-111111111111"

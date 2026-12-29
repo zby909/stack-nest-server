@@ -14,8 +14,17 @@ const appColumns = `a.id,a.owner_user_id,u.email,a.name,a.slug,a.sealed,a.active
 
 // scanApp 从固定列顺序读取持久化应用。
 func scanApp(row interface{ Scan(...any) error }) (containerapp.App, error) {
+	return scanAppRow(row, false)
+}
+
+// scanAppRow 领取时一次读出持久化的回退编号，避免在任务重试时改用可变标签。
+func scanAppRow(row interface{ Scan(...any) error }, claim bool) (containerapp.App, error) {
 	var a containerapp.App
-	err := row.Scan(&a.ID, &a.OwnerID, &a.OwnerEmail, &a.Name, &a.Slug, &a.Sealed, &a.ActiveSealed, &a.ImageID, &a.ContainerID, &a.Generation, &a.Action, &a.Status, &a.Error, &a.ActorID, &a.ActorEmail, &a.CreatedAt, &a.UpdatedAt, &a.MemoryMiB)
+	fields := []any{&a.ID, &a.OwnerID, &a.OwnerEmail, &a.Name, &a.Slug, &a.Sealed, &a.ActiveSealed, &a.ImageID, &a.ContainerID, &a.Generation, &a.Action, &a.Status, &a.Error, &a.ActorID, &a.ActorEmail, &a.CreatedAt, &a.UpdatedAt, &a.MemoryMiB}
+	if claim {
+		fields = append(fields, &a.RollbackImageID)
+	}
+	err := row.Scan(fields...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, containerapp.ErrNotFound
 	}
@@ -58,6 +67,9 @@ func (s *Store) AppRoute(ctx context.Context, slug string) (containerapp.Route, 
 
 // SaveApp 在同一事务内验证操作者、真实所有者角色、乐观版本、个人预算和实例硬上限。
 func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor containerapp.Actor, create bool) error {
+	if a.RollbackImageID != "" && (create || a.Status != "pending") {
+		return containerapp.ErrConflict
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -79,8 +91,8 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 	var activeSealed string
 	if !create {
 		var generation int64
-		var status string
-		if err = tx.QueryRowContext(ctx, "SELECT owner_user_id,generation,status,memory_mib,active_sealed FROM container_apps WHERE id=$1 AND ($2 OR owner_user_id=$3) FOR UPDATE", a.ID, canManageAll, actor.ID).Scan(&ownerID, &generation, &status, &oldMemory, &activeSealed); err != nil {
+		var status, currentImage string
+		if err = tx.QueryRowContext(ctx, "SELECT owner_user_id,generation,status,memory_mib,active_sealed,image_id FROM container_apps WHERE id=$1 AND ($2 OR owner_user_id=$3) FOR UPDATE", a.ID, canManageAll, actor.ID).Scan(&ownerID, &generation, &status, &oldMemory, &activeSealed, &currentImage); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return containerapp.ErrNotFound
 			}
@@ -88,6 +100,15 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 		}
 		if status == "pending" || status == "deploying" || generation != a.Generation || a.Status == "empty" && status != "empty" {
 			return containerapp.ErrBusy
+		}
+		if a.RollbackImageID != "" {
+			target, err := previousAppImage(ctx, tx, a.ID, currentImage)
+			if err != nil {
+				return err
+			}
+			if ownerID != a.OwnerID || activeSealed == "" || activeSealed != a.ActiveSealed || target == nil || target.ImageID != a.RollbackImageID || target.Image != a.Image {
+				return containerapp.ErrConflict
+			}
 		}
 		if ownerID != actor.ID {
 			if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", ownerID).Scan(&ownerRole); err != nil {
@@ -131,7 +152,7 @@ func (s *Store) SaveApp(ctx context.Context, a containerapp.App, actor container
 	if status == "empty" {
 		return tx.Commit()
 	}
-	if err = queueAppDeployment(ctx, tx, a.ID, a.Image, "web"); err != nil {
+	if err = queueAppDeployment(ctx, tx, a.ID, a.Image, "web", a.RollbackImageID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -189,14 +210,22 @@ func (s *Store) CancelPendingApp(ctx context.Context, a containerapp.App) error 
 	_, err := s.db.ExecContext(ctx, `WITH canceled AS (
         UPDATE container_apps SET status='error',action='',error=$3,sealed=$4,memory_mib=$5,updated_at=now()
         WHERE id=$1 AND generation=$2 AND status='pending' AND action='deploy' RETURNING id,generation)
-        UPDATE app_deployments d SET status='canceled',message=$3,finished_at=now()
+        UPDATE app_deployments d SET status='canceled',image_id='',message=$3,finished_at=now()
         FROM canceled c WHERE d.app_id=c.id AND d.generation=c.generation AND d.finished_at IS NULL`, a.ID, a.Generation, containerapp.ErrDeployCanceled.Error(), a.Sealed, a.MemoryMiB)
 	return err
 }
 
 // ClaimApp 原子领取一个任务，不将长时间拉镜像放在数据库事务里。
 func (s *Store) ClaimApp(ctx context.Context) (containerapp.App, error) {
-	return scanApp(s.db.QueryRowContext(ctx, `WITH picked AS (SELECT id FROM container_apps WHERE status='pending' ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1), updated AS (UPDATE container_apps SET status='deploying' WHERE id IN (SELECT id FROM picked) RETURNING *), history AS (UPDATE app_deployments d SET status='deploying',started_at=COALESCE(d.started_at,now()) FROM updated a WHERE d.app_id=a.id AND d.generation=a.generation AND d.finished_at IS NULL) SELECT `+appColumns+` FROM updated a JOIN auth_users u ON u.id=a.owner_user_id`))
+	return scanAppRow(s.db.QueryRowContext(ctx, `WITH picked AS (
+        SELECT id FROM container_apps WHERE status='pending' ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1
+    ), updated AS (
+        UPDATE container_apps SET status='deploying' WHERE id IN (SELECT id FROM picked) RETURNING *
+    ), history AS (
+        UPDATE app_deployments d SET status='deploying',started_at=COALESCE(d.started_at,now())
+        FROM updated a WHERE d.app_id=a.id AND d.generation=a.generation AND d.finished_at IS NULL
+        RETURNING d.image_id
+    ) SELECT `+appColumns+`, COALESCE((SELECT image_id FROM history),'') FROM updated a JOIN auth_users u ON u.id=a.owner_user_id`), true)
 }
 
 // CompleteApp 只完成领取的代次，删除失败时保留配置与数据供重试。

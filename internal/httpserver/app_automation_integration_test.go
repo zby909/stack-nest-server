@@ -1,11 +1,14 @@
 package httpserver
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +27,32 @@ import (
 	"stacknest/server/internal/project"
 	"stacknest/server/internal/storage"
 )
+
+// automationArchive 生成带有真实层摘要的 docker save 样本，可跨越分片边界。
+func automationArchive(t *testing.T, size int) []byte {
+	t.Helper()
+	// pack 逐条写入归档，外层清单与内层文件共用同一格式。
+	pack := func(files map[string][]byte) []byte {
+		var buf bytes.Buffer
+		w := tar.NewWriter(&buf)
+		for name, data := range files {
+			if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0644, Size: int64(len(data))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	layer := pack(map[string][]byte{"file": bytes.Repeat([]byte("X"), size)})
+	cfg := []byte(fmt.Sprintf(`{"os":"linux","architecture":"amd64","rootfs":{"type":"layers","diff_ids":["sha256:%x"]},"config":{"ExposedPorts":{"3131/tcp":{}}}}`, sha256.Sum256(layer)))
+	name := fmt.Sprintf("%x.json", sha256.Sum256(cfg))
+	return pack(map[string][]byte{name: cfg, "demo/layer.tar": layer, "manifest.json": []byte(fmt.Sprintf(`[{"Config":"%s","Layers":["demo/layer.tar"]}]`, name))})
+}
 
 type automationRuntime struct {
 	appTestRuntime
@@ -183,6 +212,9 @@ func TestAppAutomationIntegration(t *testing.T) {
 		`{"image":"example/app","expectedGeneration":1,"requestId":"` + uuid.NewString() + `"}`,
 		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"bad"}`,
 		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `","env":{"SECRET":"changed"}}`,
+		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `","dataPath":"/other"}`,
+		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `","extraDataPaths":["/other"]}`,
+		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `","port":8080}`,
 		`{"image":"example/app:v2","expectedGeneration":1,"requestId":"` + uuid.NewString() + `","appId":"` + uuid.NewString() + `"}`,
 	} {
 		if w := deployRequest(s, "POST", appDeployPrefix+"deploy", plain, []byte(body)); w.Code != 400 {
@@ -232,7 +264,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 	if w := deployRequest(s, "POST", appDeployPrefix+"deploy", plain, body); w.Code != 202 {
 		t.Fatal("completed request replay failed", w.Code)
 	}
-	history, err := apps.History(ctx, app.ID, actor)
+	history, _, err := apps.History(ctx, app.ID, actor)
 	if err != nil || len(history) != 2 || history[0].Generation != 2 || history[0].Source != "automation" || history[0].Status != "succeeded" || history[0].Image != request.Image {
 		t.Fatal("automation history duplicated or incorrect", history, err)
 	}
@@ -273,7 +305,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 			t.Fatal("empty app", empty.Code, empty.Body.String())
 		}
 		id := view.App.ID
-		if history, e := apps.History(ctx, id, actor); e != nil || len(history) != 0 {
+		if history, _, e := apps.History(ctx, id, actor); e != nil || len(history) != 0 {
 			t.Fatal("empty app has deployment", e)
 		}
 		if _, e := apps.Queue(ctx, id, actor, "start", 1); e == nil {
@@ -296,8 +328,12 @@ func TestAppAutomationIntegration(t *testing.T) {
 		}
 		t.Setenv("STACKNEST_DEPLOY_TOKEN", cred.Secret)
 		file := filepath.Join(t.TempDir(), "demo.tar")
-		if e := os.WriteFile(file, bytes.Repeat([]byte("X"), (4<<20)+1024), 0600); e != nil {
+		if e := os.WriteFile(file, automationArchive(t, 4<<20), 0600); e != nil {
 			t.Fatal(e)
+		}
+		var report, diagnostics bytes.Buffer
+		if code := deployclient.Main(ctx, []string{"app", "check", "--file", file, "--expected-generation", "1"}, &report, &diagnostics); code != 0 || len(runtime.operations) != 0 || strings.Contains(report.String(), "private-env-value") {
+			t.Fatal("archive preflight failed or submitted an operation", code)
 		}
 		requestID := uuid.NewString()
 		args := []string{"app", "deploy", "--file", file, "--timeout", "25s", "--expected-generation", "1", "--request-id", requestID}
@@ -320,7 +356,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 		if _, e := os.Stat(filepath.Join(root, "app-imports", ref+".tar")); !os.IsNotExist(e) {
 			t.Fatal("staging file left", e)
 		}
-		if h, e := apps.History(ctx, id, actor); e != nil || len(h) != 1 || h[0].Source != "automation" {
+		if h, _, e := apps.History(ctx, id, actor); e != nil || len(h) != 1 || h[0].Source != "automation" {
 			t.Fatal("missing first deployment", e)
 		}
 		if w := manage("DELETE", tokens+"/"+cred.Token.ID, "", ownerCookie, true); w.Code != 204 {
@@ -428,7 +464,7 @@ func TestAppAutomationIntegration(t *testing.T) {
 			t.Fatal("dual permission bypassed repository check")
 		}
 		file := filepath.Join(t.TempDir(), "test.tar")
-		if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+		if err := os.WriteFile(file, automationArchive(t, 1024), 0600); err != nil {
 			t.Fatal(err)
 		}
 		ack, err = both.UploadApplication(ctx, file, 2, "", nil)

@@ -209,6 +209,9 @@ func (r *Runner) deploy(ctx context.Context, op containerapp.Operation, old insp
 	}
 	candidate, err := r.engine.inspect(ctx, r.candidateName(op.ID, op.Generation))
 	if err == nil {
+		if op.RollbackImageID != "" && candidate.Image != op.RollbackImageID {
+			return fallback, errors.New("候选容器与回退镜像不匹配")
+		}
 		if err = r.sealOperation(ctx); err != nil {
 			return fallback, err
 		}
@@ -228,11 +231,7 @@ func (r *Runner) deploy(ctx context.Context, op containerapp.Operation, old insp
 	} else if !errors.Is(err, errMissing) {
 		return fallback, err
 	}
-	pinned := ""
-	if _, local := containerapp.ArchiveID(op.Spec.Image); local || op.Action == "start" || op.Action == "restart" {
-		pinned = op.ImageID
-	}
-	image, err := r.pull(ctx, op.Spec, pinned)
+	image, err := r.deploymentImage(ctx, op)
 	if err != nil {
 		return fallback, err
 	}

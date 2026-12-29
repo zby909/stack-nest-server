@@ -23,13 +23,15 @@ const help = `StackNest 项目自动部署
 
 Docker 应用（使用应用专属 Token）：
   stacknest-deploy app status
+  stacknest-deploy app check --file app.tar [--expected-generation N]
   stacknest-deploy app deploy --image ghcr.io/用户名/镜像@sha256:摘要
-  stacknest-deploy app deploy --file app.tar
+  stacknest-deploy app deploy --file app.tar [--expected-generation N]
   stacknest-deploy app wait --generation 任务代次
 
 配置：STACKNEST_URL=https://管理端域名
 凭据：STACKNEST_DEPLOY_TOKEN，或 --token-file 指向只含 Token 的本机文件。
 通用参数：--url 可覆盖管理端地址；不接受命令行明文 Token。
+app check 只读。app deploy --file 自动预检后上传，阻断时停止，端口警告写入标准错误。
 upload 只创建预览。publish 必须明确指定版本；首次发布的 expected-id 填 none。
 --replace-draft 明确替换指定待发布版，失败保留旧版；成功后返回新预览地址。
 断线后使用相同文件和参数重跑即可续传。默认按目标和文件生成独立状态文件，新文件自动开始新上传。

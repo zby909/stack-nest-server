@@ -126,6 +126,7 @@ func New(config Config, projects ProjectService, authService *auth.Service) *Ser
 	mux.HandleFunc("POST /api/apps/{id}/domains", server.appDomains)
 	mux.HandleFunc("DELETE /api/apps/{id}/domains/{bindingId}", server.appDomains)
 	mux.HandleFunc("GET /api/apps/{id}/deployments", server.GetAppDeployments)
+	mux.HandleFunc("POST /api/apps/{id}/rollback", server.RollbackApp)
 	mux.HandleFunc("GET /api/apps/{id}/data-export", server.appExport)
 	mux.HandleFunc("GET /api/apps/{id}/traffic", server.appTraffic)
 	mux.HandleFunc("GET /api/projects/{slug}/traffic", server.projectTraffic)

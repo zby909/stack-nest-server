@@ -344,7 +344,7 @@ func (s *Service) execute(ctx context.Context, a App) bool {
 					pinned = ""
 				}
 			}
-			result, err = s.runtime.Operate(task, Operation{ID: a.ID, Generation: a.Generation, Action: a.Action, Spec: spec, ImageID: pinned, Limits: &limits.Limits})
+			result, err = s.runtime.Operate(task, Operation{ID: a.ID, Generation: a.Generation, Action: a.Action, Spec: spec, ImageID: pinned, RollbackImageID: a.RollbackImageID, Limits: &limits.Limits})
 			if cause := context.Cause(task); cause != nil {
 				err = cause
 			}
