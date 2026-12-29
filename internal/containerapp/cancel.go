@@ -9,6 +9,14 @@ import (
 	"stacknest/server/internal/activity"
 )
 
+// recoveryConfig 带补丁的任务保留确切基线，包括还没有运行版本的空应用。
+func (a App) recoveryConfig() string {
+	if a.PreviousSealed != "" {
+		return a.PreviousSealed
+	}
+	return a.ActiveSealed
+}
+
 // Cancel 先校验归属与代次，再持久化取消请求；排队任务可立即结束，执行中的任务由运行器收尾。
 func (s *Service) Cancel(ctx context.Context, id string, actor Actor, generation int64) (App, error) {
 	a, err := s.Get(ctx, id, actor)
@@ -22,12 +30,12 @@ func (s *Service) Cancel(ctx context.Context, id string, actor Actor, generation
 		return a, err
 	}
 	if a.Status == "pending" {
-		if a.ActiveSealed != "" {
-			spec, err := open(s.secret, id, a.ActiveSealed)
+		if previous := a.recoveryConfig(); previous != "" {
+			spec, err := open(s.secret, id, previous)
 			if err != nil {
 				return a, err
 			}
-			a.Sealed, a.MemoryMiB = a.ActiveSealed, spec.MemoryMiB
+			a.Sealed, a.MemoryMiB = previous, spec.MemoryMiB
 		}
 		// 若工作进程已领取，条件更新不生效；运行器仍会识别已保存的取消请求。
 		if err = s.store.CancelPendingApp(ctx, a); err != nil {

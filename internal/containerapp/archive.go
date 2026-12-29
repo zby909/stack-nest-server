@@ -18,7 +18,7 @@ const archivePrefix = "upload://"
 // AcceptsArchive 判断当前是否为空应用或镜像包来源，供默认选择和旧 Token 使用。
 func (a App) AcceptsArchive() bool {
 	_, ok := ArchiveID(a.Image)
-	return ok || a.Status == "empty"
+	return ok || a.Status == "empty" || a.Status == "error" && a.Image == ""
 }
 
 // ArchiveID 从平台内部引用提取规范编号，文件名只用于展示，绝不参与路径计算。

@@ -14,13 +14,22 @@
 
 用户明确要求部署指定镜像时可直接执行，不重复确认。仅要求查询、配置 Skill 或修改代码时不自动部署。Docker 没有预览命令；用户只要预览时，不把请求改成正式更新。
 
-空应用首次部署也沿用管理台配置。根据项目说明和镜像声明，列出需要核对的端口、持久化目录和必填环境变量名。`app status` 不返回环境变量，不能据此判断某个变量已配置或缺失。已知配置不匹配时，先给出管理台修改清单，密钥只让用户在管理台填写。修改后重新检查应用 ID 和代次，再按授权部署。
+空应用首次部署默认沿用管理台配置。核对端口、持久化目录和必填变量名。`app status` 不返回环境变量和启动参数，不能据此判断某个变量已配置或缺失。镜像程序能读取自身运行环境和挂载数据，只部署可信镜像。配置不匹配时先停止，说明需调整的项目。
+
+## 随镜像提交配置补丁
+
+v1.10.0+ 平台和 CLI 支持可选补丁。仅在用户明确指定补丁且 `app status` 返回 `canConfigure: true` 时，在下方对应的 `app check --file`、`app deploy --file` 或 `app deploy --image` 命令末尾加 `--config-file "$configFile"`。命令中的 `--expected-generation "$generation"` 使用已核对的代次。只要求检查时不得部署。无权限或字段缺失时，请用户按需重新签发勾选「允许修改应用配置」的 Token，或在后台调整并重新核对代次。不可静默忽略补丁。
+
+- 请用户在仓库与构建目录外准备私有 JSON，只接收路径并交给 CLI。不要查看或复述私有内容，不索取变量值。不要把补丁放入项目、构建参数、日志、Skill 或上传分片。
+- 文件只包含要改的字段，可用 `port`、`healthPath`、`dataPath`、`extraDataPaths`、`cmd`、`entrypoint` 和 `envPatch`。未提供的字段保留。数组整体替换，`[]` 清除。`envPatch` 按键更新，`null` 删除，`""` 保留空值。不要擅自删除变量、清空参数、切换主目录或改变数据映射。
+- 镜像包检查按合并后的端口与挂载目录执行。旧变量和参数不可读，最终合并校验由服务端执行。不能改资源、仓库凭据、应用身份、域名或权限。失败和取消会恢复原配置，已写入的数据不随之回退。
+- 提交重试必须保留原请求编号、基线、Token、镜像和相同补丁。回执冲突时停止，不改补丁重放。
 
 ## 单镜像制作规范
 
 本地镜像包和仓库镜像都使用单个 Linux amd64 容器，平台不运行 Compose。只对外提供一个 HTTP 入口，监听 `0.0.0.0` 的目标 `port`。不要把数据库密码或真实数据打进镜像。
 
-- **持久化**：沿用应用的 `dataPath`。例如挂载 `/data`，把 MySQL、Redis 和上传文件的实际写入路径分别设为 `/data/mysql`、`/data/redis`、`/data/uploads`，确认各进程有写权限。需要持久化但未配置目录时，先在后台配置再部署。
+- **持久化**：沿用应用的 `dataPath`。例如挂载 `/data`，把 MySQL、Redis 和上传文件的实际写入路径分别设为 `/data/mysql`、`/data/redis`、`/data/uploads`，确认各进程有写权限。需要持久化但未配置目录时，先向用户说明所需挂载。
 - **卷检查**：v1.10.0+ CLI 在 `app deploy --file` 时自动核对镜像声明。单独审查 Dockerfile 或制作镜像时可用 `docker image inspect --format '{{json .Config.Volumes}}' "$tag"` 查看。可不声明 `VOLUME`，若有声明（含基础镜像继承的卷），所有卷都须与 `dataPath` 或 `extraDataPaths` 中的路径逐一匹配。最多 1 个主目录和 7 个附加目录，路径不可嵌套。附加目录按路径保留数据，不要擅自改名或调整主目录。旧平台只支持主目录。挂载 `/data` 时不要另声明 `/data/mysql`。
 - **进程管理**：内置 MySQL、Redis 时仅监听回环地址或使用 Unix 套接字。用 Supervisor 等管理进程，等依赖就绪再启动业务，关键进程持续失败时让容器退出。收到停止信号先停业务，再让数据库正常落盘退出。
 - **资源与健康**：按应用实际配额限制连接池和缓存。单容器默认上限 1 核、1024 MiB，超管可调整，进程和线程合计最多 128 个。`healthPath` 仅在关键依赖可用时返回 2xx，未配置时平台只检查端口。
@@ -43,7 +52,7 @@ docker save -o "$archive" "$tag"
 "$cli" app deploy --url "$url" --token-file "$tokenFile" --file "$archive" --expected-generation "$generation"
 ```
 
-端口警告随进度写入标准错误，核对实际监听地址和健康路径。预检阻断时不会上传。上传中断用同一包、原 `--request-id` 和 `--expected-generation` 续传。权限、校验或代次冲突时停止，不自动换 Token、换基线或推送到公网。部署 Token 只能更新镜像，配置调整需在管理台完成。
+端口警告随进度写入标准错误，核对实际监听地址和健康路径。预检阻断时不会上传。上传中断用同一包、原 `--request-id` 和 `--expected-generation` 续传。权限、校验或代次冲突时停止，不自动换 Token、换基线或推送到公网。若使用了配置补丁，续传时必须带原 `--config-file`。
 
 **只要求检查**时使用 v1.10.0+ CLI 的独立命令。它只查询 `app status` 并在本地读取归档，不上传、不部署、不改配置。
 
@@ -55,7 +64,7 @@ docker save -o "$archive" "$tag"
 
 ## 仓库镜像
 
-空应用或镜像包应用可指定可匿名拉取的仓库镜像。已有仓库时只允许更换**同一仓库地址的版本**，保留代理前缀，优先使用不可变 SHA-256 摘要。两种方式均沿用端口、环境变量、资源、健康路径、启动参数和持久化目录。缺少配置时请用户在控制台补齐。新建应用可导入 `docker run`，只提取配置，不迁移命名卷文件。Entrypoint、Cmd 可在高级设置按 JSON 数组配置，勿放密钥。
+空应用或镜像包应用可指定可匿名拉取的仓库镜像。已有仓库时只允许更换**同一仓库地址的版本**，保留代理前缀，优先使用不可变 SHA-256 摘要。未指定补丁时，两种方式均沿用端口、环境变量、资源、健康路径、启动参数和持久化目录。新建应用可导入 `docker run`，只提取配置，不迁移命名卷文件。Entrypoint、Cmd 可在高级设置按 JSON 数组配置，勿放密钥。
 
 缺少新镜像地址时，只询问该项；不把当前镜像当成待部署的新版本。没有用户相应授权，不额外构建、推送镜像或修改项目 CI。
 
@@ -65,7 +74,7 @@ docker save -o "$archive" "$tag"
 
 ```bash
 "$cli" app status --url "$url" --token-file "$tokenFile"
-"$cli" app deploy --url "$url" --token-file "$tokenFile" --image "$image"
+"$cli" app deploy --url "$url" --token-file "$tokenFile" --image "$image" --expected-generation "$generation"
 "$cli" app status --url "$url" --token-file "$tokenFile" --generation "$generation"
 "$cli" app wait --url "$url" --token-file "$tokenFile" --generation "$generation"
 ```

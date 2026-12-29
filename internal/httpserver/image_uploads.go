@@ -62,7 +62,7 @@ func (s *Server) createImageUpload(w http.ResponseWriter, r *http.Request) {
 		if automatic && app.Generation != input.ExpectedGeneration {
 			// 回执可在响应丢失后重读，新上传不能跟随新代次。
 			old, e := s.imageUploads.Get(input.ID, s.uploadOwner(r))
-			if e != nil || old.ResultID == "" || app.Generation != input.ExpectedGeneration+1 || !app.AcceptsArchive() {
+			if e != nil || old.ResultID == "" || app.Generation != input.ExpectedGeneration+1 {
 				s.writeAppError(w, r, containerapp.ErrConflict)
 				return
 			}
@@ -197,6 +197,7 @@ func (s *Server) deployImageUpload(r *http.Request, g deploytoken.Grant, input c
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
+	var accepted containerapp.App
 	if ticket.ResultID == "" {
 		ticket, err = s.imageUploads.Publish(ctx, input.RequestID, owner, func(t resumable.Ticket, body io.Reader) (string, error) {
 			file, ok := body.(*os.File)
@@ -204,6 +205,7 @@ func (s *Server) deployImageUpload(r *http.Request, g deploytoken.Grant, input c
 				return "", resumable.ErrConflict
 			}
 			app, err := s.config.Apps.DeployArchive(ctx, g, input, t.Request.FileName, file)
+			accepted = app
 			return strconv.FormatInt(app.Generation, 10), err
 		})
 		if err != nil {
@@ -213,9 +215,9 @@ func (s *Server) deployImageUpload(r *http.Request, g deploytoken.Grant, input c
 	if !match(ticket) || ticket.ResultID != strconv.FormatInt(input.ExpectedGeneration+1, 10) {
 		return containerapp.App{}, containerapp.ErrConflict
 	}
-	app, err := s.config.Apps.Get(ctx, g.AppID, containerapp.Actor{ID: g.OwnerID})
-	if err == nil && app.Generation != input.ExpectedGeneration+1 {
-		err = containerapp.ErrConflict
+	if accepted.ID != "" {
+		return accepted, nil
 	}
-	return app, err
+	// 上传会话只绑定文件，重读部署回执还要在数据库事务内校验 Token、原请求与配置。
+	return s.config.Apps.ArchiveReceipt(ctx, g, input)
 }

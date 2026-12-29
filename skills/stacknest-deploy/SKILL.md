@@ -13,6 +13,7 @@ description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进�
 - 为 StackNest 编写 Dockerfile、构建或检查镜像时，先读 [Docker 应用](references/docker.md) 的「单镜像制作规范」。仅制作镜像时按目标端口和持久化目录适配，无需 Token 或安装 CLI，不推送、不部署。
 - 只需核对镜像包与指定应用是否匹配时，读 [Docker 应用](references/docker.md)，用 `app status` 确认目标和代次，再执行 `app check --file app.tar --expected-generation N`。报告阻断项、建议和未验证的运行条件后结束，不上传、不部署。
 - Docker 首次部署、上传、更新或查询时读 [Docker 应用](references/docker.md)。核对镜像来源、端口、健康路径和持久化目录。已获部署授权时，v1.10.0+ CLI 直接运行 `app deploy --file`，上传前会自动预检，无需另跑 `app check`。阻断时停止。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
+- 默认沿用应用配置。v1.10.0+ 平台和 CLI 支持 `--config-file`。仅在用户明确要求核对或应用补丁、`app status` 返回 `canConfigure: true` 时引用用户指定的私有 JSON 文件。仅授权检查时只执行 `app check`。不读取或输出文件内容，不把凭据放入镜像、代码或聊天。若权限不足，停止并说明需要勾选「允许修改应用配置」，不丢弃补丁继续部署。
 - 仅配置客户端：验证连接和绑定目标后结束，不上传或部署。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别；两个都拒绝认证时修复凭据，不猜目标。
 - 用户要求更新本 Skill 时，从[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)同步到当前安装目录，保留已有的 `references/local-config.md`（含平台预填地址和私有配置）。
 

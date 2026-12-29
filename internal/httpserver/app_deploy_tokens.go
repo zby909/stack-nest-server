@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/http"
 
@@ -39,17 +40,26 @@ func (s *Server) ListAppDeployTokens(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"tokens": values})
 }
 
+type appTokenRequest struct {
+	Name          string `json:"name"`
+	ExpiresInDays int    `json:"expiresInDays"`
+	ImageSource   string `json:"imageSource"`
+	CanConfigure  bool   `json:"canConfigure"`
+}
+
+// UnmarshalJSON 签发权限只接受规范字段名，避免重复字段或大小写别名覆盖授权选择。
+func (d *appTokenRequest) UnmarshalJSON(raw []byte) error {
+	type wire appTokenRequest
+	return jsonv2.Unmarshal(raw, (*wire)(d), jsonv2.RejectUnknownMembers(true))
+}
+
 // CreateAppDeployToken 明确授权直接更新正式应用，返回值只在本次响应包含随机凭据。
 func (s *Server) CreateAppDeployToken(w http.ResponseWriter, r *http.Request) {
 	app, ok := s.appTokenTarget(w, r)
 	if !ok {
 		return
 	}
-	var input struct {
-		Name          string `json:"name"`
-		ExpiresInDays int    `json:"expiresInDays"`
-		ImageSource   string `json:"imageSource"`
-	}
+	var input appTokenRequest
 	if !readAuthJSON(w, r, &input) {
 		return
 	}
@@ -61,6 +71,7 @@ func (s *Server) CreateAppDeployToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "名称须为 1–60 个字符，有效期须为 1–365 天"})
 		return
 	}
+	token.CanConfigure = input.CanConfigure
 	if err := token.SetImageSource(input.ImageSource, app.AcceptsArchive()); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "镜像来源请选择 archive、registry 或 both"})
 		return

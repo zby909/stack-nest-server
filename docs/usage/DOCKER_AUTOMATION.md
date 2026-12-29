@@ -22,6 +22,38 @@ Token 原文只显示一次，默认 30 天有效，最多保留 10 个，可随
 
 按 [CLI 下载与校验](README.md#下载-cli)准备工具。将 `STACKNEST_URL` 设为管理端 HTTPS 地址，本机 SSH 隧道也可使用 `http://localhost:18080`。
 
+### 可选的应用配置补丁
+
+v1.10.0+ 平台和 CLI 支持在空应用首部署或已有应用更新时同时修改配置。创建应用 Token 时勾选「允许修改应用配置」，通过 `app status` 确认 `canConfigure` 为 `true`。此项默认关闭，旧 Token 没有该权限。配置权限独立于镜像来源，无权提交补丁时服务端返回 403。Token 不允许单独保存配置，也不能修改资源配额、应用身份、域名或仓库拉取凭据。
+
+将私有 JSON 文件放在仓库、构建目录和上传包之外，仅允许部署账号读取。CLI 的 `--config-file` 只接收文件路径。不要把文件内容发给 AI、输出到 CI 日志或写入命令行。下面的示例将删除 `OLD_FLAG`，请按需删改字段。
+
+```json
+{
+  "port": 8080,
+  "healthPath": "/ready",
+  "dataPath": "/app/data",
+  "extraDataPaths": ["/app/cache"],
+  "entrypoint": ["/app/server"],
+  "cmd": ["serve", "--http"],
+  "envPatch": {"MODE": "prod", "OPTIONAL": "", "OLD_FLAG": null}
+}
+```
+
+- 只提供需要修改的字段。省略字段保留原值。`envPatch` 逐键增改，空字符串保留为空值，`null` 仅用于删除指定变量。服务端合并后最多 64 个变量，总长度 16 KiB。不能提交完整 `env`、`replaceEnv`、未知字段或重复键。整个部署请求最多 512 KiB。
+- `cmd`、`entrypoint` 是参数数组，`[]` 恢复镜像默认值。`healthPath` 设为 `""` 使用端口检查。`extraDataPaths` 整体替换，`[]` 清除附加目录。清除所有挂载时同时传 `"dataPath": ""` 和 `"extraDataPaths": []`。主目录与附加目录互换会改变数据映射，修改目录不会迁移数据。
+- 自动部署 API 和 CLI 不返回环境变量值、启动参数或仓库密码。即使没有配置权限，**镜像程序也能读取自身运行环境和挂载数据**。只授权可信的镜像和部署流程。
+
+以下三条命令按需选一条。`app check` 只查询状态并本地检查，补丁不发送到服务器。`app deploy --file` 会自动执行相同检查。两者按合并后的端口和目录核对镜像声明。服务端依据已加密保存的完整配置复核原参数和变量合并后的限制。
+
+```bash
+stacknest-deploy app check --file ../myapp.tar --config-file /私有目录/patch.json --expected-generation 7 --token-file /私有目录/app.token
+stacknest-deploy app deploy --file ../myapp.tar --config-file /私有目录/patch.json --expected-generation 7 --token-file /私有目录/app.token
+stacknest-deploy app deploy --image example/app:v2 --config-file /私有目录/patch.json --expected-generation 7 --token-file /私有目录/app.token
+```
+
+部署时补丁仅随最终请求的 `configPatch` 提交。镜像和配置按同一代次入队。失败或取消后恢复原配置，包括首次部署前的空应用配置，已写入的数据不回退。重试时保持原 Token、镜像、请求编号、基线和补丁。相同请求只取回原回执，改变或省略原补丁会产生冲突。冲突时核对 `app status`，不要直接更换基线覆盖。
+
 ### 镜像包部署前检查
 
 v1.10.0+ CLI 的 `app deploy --file` 默认在上传前执行本地预检。直接部署时无需另跑 `app check`。预检复用部署已查询的应用状态和已打开的文件，不额外发送请求。遇到阻断会在创建上传前退出，端口警告写入标准错误，标准输出仍保留给部署回执。
@@ -56,7 +88,7 @@ stacknest-deploy app check --file ../myapp.tar --expected-generation 7 --token-f
 
 ### 正式部署
 
-确认目标和权限后，使用同一文件、Token 和已核对的代次部署。若应用正在执行任务或代次已变，先查明原因，不要自动覆盖新版本。部署 Token 无法修改端口或挂载目录，需要调整时请在管理台处理。
+确认目标和权限后，使用同一文件、Token 和已核对的代次部署。若应用正在执行任务或代次已变，先查明原因，不要自动覆盖新版本。若需要同时调整端口或挂载目录，按上节使用已授权的配置补丁。
 
 ```bash
 stacknest-deploy app deploy --file ../myapp.tar --expected-generation 7 --token-file /私有目录/app.token
@@ -73,7 +105,7 @@ stacknest-deploy app deploy --image ghcr.io/owner/app@sha256:实际摘要 \
 
 PowerShell 使用 `./stacknest-deploy.exe`。也可通过环境变量 `STACKNEST_DEPLOY_TOKEN` 注入 Token。
 
-空应用或镜像包应用可首次指定可匿名拉取的仓库镜像。已有仓库时只允许更换**同一仓库地址的标签或摘要**，并沿用拉取凭据。更换仓库地址请在后台操作。切换到镜像包会清除仓库凭据。两种方式都保留端口、环境变量、资源、健康路径和数据目录。
+空应用或镜像包应用可首次指定可匿名拉取的仓库镜像。已有仓库时只允许更换**同一仓库地址的标签或摘要**，并沿用拉取凭据。更换仓库地址请在后台操作。切换到镜像包会清除仓库凭据。未携带补丁时，两种方式都保留端口、环境变量、资源、健康路径和数据目录。
 
 标准输出为 JSON，进度写到标准错误。`deploy` 默认最多等待 75 分钟，可用 `--timeout 90m` 调整。`--no-wait` 仅返回入队回执，不代表部署成功。
 

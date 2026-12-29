@@ -13,9 +13,9 @@ import (
 func appDeploymentGrant(ctx context.Context, tx *sql.Tx, grant deploytoken.Grant, owner string) error {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT t.id FROM deploy_tokens t JOIN auth_users u ON u.id=t.creator_user_id
-		WHERE t.id=$1 AND t.app_id=$2 AND t.owner_user_id=$3 AND t.expires_at>now() AND u.id=$4
-		AND t.can_upload_image=$5 AND t.image_source=$6 AND (u.id=$3 OR u.role IN ('admin','superadmin')) FOR SHARE OF t,u`,
-		grant.ID, grant.AppID, owner, grant.User.ID, grant.CanUploadImage, grant.ImageSource).Scan(&id)
+		WHERE t.id=$1 AND t.app_id=$2 AND t.owner_user_id=$3 AND t.expires_at>clock_timestamp() AND u.id=$4
+		AND t.can_upload_image=$5 AND t.image_source=$6 AND t.can_configure=$7 AND (u.id=$3 OR u.role IN ('admin','superadmin')) FOR SHARE OF t,u`,
+		grant.ID, grant.AppID, owner, grant.User.ID, grant.CanUploadImage, grant.ImageSource, grant.CanConfigure).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deploytoken.ErrInvalid
 	}
@@ -43,11 +43,18 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 		return 0, err
 	}
 	_, uploaded := containerapp.ArchiveID(input.Image)
-	if owner != grant.OwnerID || a.ID != grant.AppID || !a.AllowsDeployment(grant.Token, uploaded) {
+	archiveReceipt := input.Image == ""
+	if owner != grant.OwnerID || a.ID != grant.AppID || !a.AllowsDeployment(grant.Token, uploaded || archiveReceipt) {
 		return 0, deploytoken.ErrInvalid
 	}
 	if err = appDeploymentGrant(ctx, tx, grant, owner); err != nil {
 		return 0, err
+	}
+	if input.ConfigPatch != nil && !grant.CanConfigure {
+		return 0, containerapp.ErrConfigureDenied
+	}
+	if (input.ConfigPatch != nil) != (input.ConfigMAC != "") {
+		return 0, containerapp.ErrInvalid
 	}
 	var ownerRole string
 	if err = tx.QueryRowContext(ctx, "SELECT role FROM auth_users WHERE id=$1 FOR SHARE", owner).Scan(&ownerRole); err != nil {
@@ -56,19 +63,20 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 		}
 		return 0, err
 	}
-	var requestID, tokenID, image string
+	var requestID, tokenID, image, configMAC string
 	var expected, result int64
-	err = tx.QueryRowContext(ctx, "SELECT request_id::text,token_id,image,expected_generation,generation FROM app_deploy_requests WHERE app_id=$1", a.ID).Scan(&requestID, &tokenID, &image, &expected, &result)
+	err = tx.QueryRowContext(ctx, "SELECT request_id::text,token_id,image,expected_generation,generation,config_mac FROM app_deploy_requests WHERE app_id=$1", a.ID).Scan(&requestID, &tokenID, &image, &expected, &result, &configMAC)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
 	if err == nil && requestID == input.RequestID {
-		if tokenID != grant.ID || image != input.Image || expected != input.ExpectedGeneration || result != generation {
+		_, wasArchive := containerapp.ArchiveID(image)
+		if tokenID != grant.ID || (image != input.Image && !(archiveReceipt && wasArchive)) || expected != input.ExpectedGeneration || result != generation || configMAC != input.ConfigMAC {
 			return 0, containerapp.ErrConflict
 		}
 		return result, tx.Commit()
 	}
-	if generation != input.ExpectedGeneration || a.Generation != generation {
+	if archiveReceipt || generation != input.ExpectedGeneration || a.Generation != generation {
 		return 0, containerapp.ErrConflict
 	}
 	if status == "pending" || status == "deploying" {
@@ -81,13 +89,13 @@ func (s *Store) SaveAppImage(ctx context.Context, a containerapp.App, grant depl
 	if err = checkAppQuota(ctx, tx, owner, ownerRole, grant.User.ID, false, oldMemory, reservedMemory); err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE container_apps SET sealed=$2,generation=generation+1,action='deploy',status='pending',error='',actor_id=$3,actor_email=$4,updated_at=now() WHERE id=$1`, a.ID, a.Sealed, grant.User.ID, grant.User.Email)
+	_, err = tx.ExecContext(ctx, `UPDATE container_apps SET previous_sealed=CASE WHEN $5 THEN sealed ELSE '' END,sealed=$2,generation=generation+1,action='deploy',status='pending',error='',actor_id=$3,actor_email=$4,updated_at=now() WHERE id=$1`, a.ID, a.Sealed, grant.User.ID, grant.User.Email, input.ConfigPatch != nil)
 	if err != nil {
 		return 0, err
 	}
 	result = generation + 1
-	_, err = tx.ExecContext(ctx, `INSERT INTO app_deploy_requests(app_id,token_id,request_id,image,expected_generation,generation) VALUES($1,$2,$3,$4,$5,$6)
-		ON CONFLICT(app_id) DO UPDATE SET token_id=EXCLUDED.token_id,request_id=EXCLUDED.request_id,image=EXCLUDED.image,expected_generation=EXCLUDED.expected_generation,generation=EXCLUDED.generation`, a.ID, grant.ID, input.RequestID, input.Image, generation, result)
+	_, err = tx.ExecContext(ctx, `INSERT INTO app_deploy_requests(app_id,token_id,request_id,image,expected_generation,generation,config_mac) VALUES($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT(app_id) DO UPDATE SET token_id=EXCLUDED.token_id,request_id=EXCLUDED.request_id,image=EXCLUDED.image,expected_generation=EXCLUDED.expected_generation,generation=EXCLUDED.generation,config_mac=EXCLUDED.config_mac`, a.ID, grant.ID, input.RequestID, input.Image, generation, result, input.ConfigMAC)
 	if err != nil {
 		return 0, err
 	}

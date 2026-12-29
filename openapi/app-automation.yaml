@@ -6,6 +6,7 @@ info:
     A Token is bound to one application and its authorized image sources.
     Remote requests require HTTPS; loopback HTTP is allowed. Every response is no-store.
     Each request checks expiry, revocation, ownership and the creator's current permissions.
+    The API never returns environment values, arguments or registry credentials. A deployed program can read its own environment and mounted data.
     This Token cannot use static deployment or management APIs. Accepted tasks survive disconnection or revocation.
 security:
   - AppDeployToken: []
@@ -82,8 +83,10 @@ paths:
         initially bind a public repository. An existing registry source only permits version
         changes within that repository. Archive deployment clears saved registry credentials
         and requires imageUploadId equal to requestId and an empty image.
+        Optional configPatch requires canConfigure and is merged with the bound application's configuration.
+        The request body is limited to 512 KiB. Omitted fields are retained. Unknown and duplicate fields are rejected.
         Atomically rechecks the grant and generation before queuing. The same requestId,
-        Token, image and expectedGeneration return the original generation without queuing again.
+        Token, image, configuration patch and expectedGeneration return the original generation without queuing again.
         Only the most recent automation receipt is retained; stale replays conflict.
         A successful HTTP response means accepted, not ready. Failure recovery does not revert application data.
       requestBody:
@@ -96,6 +99,7 @@ paths:
               required: [image, expectedGeneration, requestId]
               properties:
                 image: { type: string, maxLength: 256 }
+                configPatch: { $ref: '#/components/schemas/ConfigPatch' }
                 imageUploadId: { type: string, format: uuid }
                 expectedGeneration: { type: integer, format: int64, minimum: 1 }
                 requestId: { type: string, format: uuid }
@@ -107,7 +111,7 @@ paths:
               schema: { $ref: '#/components/schemas/Application' }
         '400': { description: Invalid body or image repository change }
         '401': { description: Token invalid, expired, revoked or no longer authorized }
-        '403': { description: Token does not allow this image source. Use imageUploadId for archive Tokens or image for registry Tokens. }
+        '403': { description: Token does not allow this image source or lacks canConfigure for the supplied patch. }
         '409': { description: Busy application, changed generation or incompatible request replay }
         '503': { description: Runner or authorization storage unavailable }
   /api/apps/{id}/deploy-tokens:
@@ -144,6 +148,7 @@ paths:
               required: [name]
               properties:
                 name: { type: string, minLength: 1, maxLength: 60 }
+                canConfigure: { type: boolean, default: false, description: Allow an optional configuration patch with a deployment of this application only. }
                 imageSource: { type: string, enum: [archive, registry, both] }
                 expiresInDays: { type: integer, minimum: 1, maximum: 365, default: 30 }
       responses:
@@ -185,9 +190,40 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    ConfigPatch:
+      type: object
+      writeOnly: true
+      minProperties: 1
+      additionalProperties: false
+      description: >-
+        Only submitted with deployment. Successful deployment retains the merged settings.
+        Failure or cancellation restores the previous settings, including for the first deployment.
+        No replacement environment, registry credentials, resource limits or application identity accepted.
+      properties:
+        port: {type: integer, minimum: 1, maximum: 65535}
+        healthPath: {type: string, maxLength: 256, description: Absolute HTTP path or empty for TCP only.}
+        dataPath: {type: string, maxLength: 4096, description: Primary mount or empty when there are no additional mounts.}
+        extraDataPaths:
+          type: array
+          maxItems: 7
+          uniqueItems: true
+          items: {type: string, maxLength: 4096}
+          description: Complete additional mount list. An empty list clears it. Paths must not overlap.
+        cmd: { $ref: '#/components/schemas/Arguments' }
+        entrypoint: { $ref: '#/components/schemas/Arguments' }
+        envPatch:
+          type: object
+          maxProperties: 64
+          additionalProperties: {type: string, nullable: true, maxLength: 4096}
+          description: Set individual values (including empty strings) or delete individual keys with null. Maximum 64 variables and 16 KiB after merging.
+    Arguments:
+      type: array
+      maxItems: 128
+      items: { type: string, maxLength: 4096 }
+      description: Literal argv. Empty list restores the image default. Cmd and entrypoint together must fit 16 KiB.
     Application:
       type: object
-      required: [appId, slug, name, image, generation, status, url, error, canceled, canUploadImage, canDeployImage]
+      required: [appId, slug, name, image, generation, status, url, error, canceled, canUploadImage, canDeployImage, canConfigure]
       properties:
         appId: { type: string, format: uuid }
         slug: { type: string }
@@ -195,6 +231,7 @@ components:
         image: { type: string, description: Current saved image; restored to the previous configuration after failure. }
         generation: { type: integer, format: int64, minimum: 1 }
         status: { type: string, enum: [empty, pending, deploying, ready, stopped, error] }
+        canConfigure: { type: boolean, description: Token permits configPatch with an authorized deployment. }
         canUploadImage: { type: boolean, description: Token and current application both allow archive deployment. }
         canDeployImage: { type: boolean, description: Token and current application both allow registry deployment. }
         port: {type: integer}

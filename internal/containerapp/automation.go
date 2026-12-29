@@ -2,6 +2,7 @@ package containerapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -10,11 +11,13 @@ import (
 	"stacknest/server/internal/deploytoken"
 )
 
-// ImageUpdate 只接受镜像版本、明确基线和幂等编号，不允许修改容器配置。
+// ImageUpdate 可携带受限配置补丁，回执摘要只由服务端生成。
 type ImageUpdate struct {
-	Image              string `json:"image"`
-	ExpectedGeneration int64  `json:"expectedGeneration"`
-	RequestID          string `json:"requestId"`
+	Image              string          `json:"image"`
+	ExpectedGeneration int64           `json:"expectedGeneration"`
+	RequestID          string          `json:"requestId"`
+	ConfigPatch        json.RawMessage `json:"configPatch,omitempty"`
+	ConfigMAC          string          `json:"-"`
 }
 
 // imageRepository 去除版本标记，保留原有仓库地址，避免凭据被发送到另一仓库。
@@ -28,8 +31,11 @@ func imageRepository(image string) string {
 	return image
 }
 
-// DeployImage 沿用加密配置，只改变镜像；存储事务再校验凭据、归属与当前代次。
+// DeployImage 仅更新同一仓库的镜像，配置补丁由部署事务复核权限。
 func (s *Service) DeployImage(ctx context.Context, grant deploytoken.Grant, input ImageUpdate) (App, error) {
+	if strings.TrimSpace(input.Image) == "" {
+		return App{}, ErrInvalid
+	}
 	return s.deployImage(ctx, grant, input, nil)
 }
 
@@ -50,11 +56,20 @@ func (s *Service) DeployArchive(ctx context.Context, grant deploytoken.Grant, in
 	return s.deployImage(ctx, grant, input, file)
 }
 
+// ArchiveReceipt 仅用于已核对归属、内容和代次的上传回执。空镜像只能查回执，不能入队。
+func (s *Service) ArchiveReceipt(ctx context.Context, grant deploytoken.Grant, input ImageUpdate) (App, error) {
+	if input.Image != "" || !grant.AllowsImage(true) {
+		return App{}, deploytoken.ErrInvalid
+	}
+	return s.deployImage(ctx, grant, input, nil)
+}
+
 // deployImage 复用同一个凭据复核、代次校验和入队事务。
 func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, input ImageUpdate, file *os.File) (App, error) {
 	s.imageMu.RLock()
 	defer s.imageMu.RUnlock()
-	if !grant.AllowsImage(file != nil) {
+	upload := file != nil || input.Image == ""
+	if !grant.AllowsImage(upload) {
 		return App{}, deploytoken.ErrInvalid
 	}
 	if !ValidID(input.RequestID) || input.ExpectedGeneration < 1 {
@@ -65,11 +80,29 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 		return a, err
 	}
 	input.Image = strings.TrimSpace(input.Image)
-	if !a.AllowsDeployment(grant.Token, file != nil) {
+	if !a.AllowsDeployment(grant.Token, upload) {
 		return a, invalid("镜像来源已变化，请使用当前来源对应的部署 Token")
 	}
 	if file == nil && strings.HasPrefix(input.Image, archivePrefix) {
 		return a, invalid("本地镜像必须通过镜像包上传")
+	}
+	patch, err := s.bindConfiguration(&input, a.ID, grant.CanConfigure)
+	if err != nil {
+		return a, err
+	}
+	// 只核对上次回执，不再次合并、暂存文件、检查运行器或提交任务。
+	if a.Generation != input.ExpectedGeneration || input.Image == "" {
+		if a.Generation != input.ExpectedGeneration+1 {
+			return a, ErrConflict
+		}
+		if upload {
+			input.Image = ""
+		}
+		_, err = s.store.SaveAppImage(ctx, a, grant, input)
+		return a, err
+	}
+	if a.Status == "pending" || a.Status == "deploying" {
+		return a, ErrBusy
 	}
 	if file == nil && !a.AcceptsArchive() && imageRepository(a.Image) != imageRepository(input.Image) {
 		return a, invalid("自动部署只允许更新同一镜像仓库的版本；更换仓库请在后台修改")
@@ -80,6 +113,12 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	spec, err := open(s.secret, a.ID, a.Sealed)
 	if err != nil {
 		return a, err
+	}
+	if input.ConfigPatch != nil {
+		spec, err = patch.Merge(spec)
+		if err != nil {
+			return a, err
+		}
 	}
 	// 仅同一仓库的版本更新可沿用私有拉取凭据。
 	if file != nil || a.AcceptsArchive() {
@@ -100,9 +139,6 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 		return a, err
 	}
 	if file != nil {
-		if a.Generation != input.ExpectedGeneration {
-			return a, ErrConflict
-		}
 		id, _ := ArchiveID(input.Image)
 		if err := s.stageArchive(id, file); err != nil {
 			return a, ErrUnavailable
@@ -110,7 +146,7 @@ func (s *Service) deployImage(ctx context.Context, grant deploytoken.Grant, inpu
 	}
 	generation, err := s.store.SaveAppImage(ctx, a, grant, input)
 	if err != nil {
-		if file != nil && (errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) || errors.Is(err, ErrQuota) || errors.Is(err, ErrNotFound) || errors.Is(err, deploytoken.ErrInvalid)) {
+		if file != nil && (errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) || errors.Is(err, ErrQuota) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConfigureDenied) || errors.Is(err, deploytoken.ErrInvalid)) {
 			s.releaseArchive(input.Image)
 		}
 		return a, err

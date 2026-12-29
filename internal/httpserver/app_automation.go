@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -98,6 +99,7 @@ func (s *Server) appAutomationBoundary(next http.Handler) http.Handler {
 func (s *Server) automationAppResponse(r *http.Request, app containerapp.App) map[string]any {
 	grant, _ := deploymentGrant(r)
 	value := map[string]any{"appId": app.ID, "slug": app.Slug, "name": app.Name, "image": app.Image, "generation": app.Generation, "status": app.Status, "url": s.appURL(r, app.Slug), "error": app.Error, "canceled": app.Canceled}
+	value["canConfigure"] = grant.CanConfigure
 	value["canUploadImage"] = app.AllowsDeployment(grant.Token, true)
 	value["canDeployImage"] = app.AllowsDeployment(grant.Token, false)
 	if len(app.ExtraDataPaths) > 0 {
@@ -139,13 +141,21 @@ func (s *Server) automationAppStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.automationAppResponse(r, app))
 }
 
+type appDeploymentRequest struct {
+	containerapp.ImageUpdate
+	ImageUploadID string `json:"imageUploadId"`
+}
+
+// UnmarshalJSON 严格拒绝重复键、大小写别名和未知字段，避免误用两份配置或基线。
+func (d *appDeploymentRequest) UnmarshalJSON(raw []byte) error {
+	type wire appDeploymentRequest
+	return jsonv2.Unmarshal(raw, (*wire)(d), jsonv2.RejectUnknownMembers(true))
+}
+
 // automationAppDeploy 只提交持久化任务，请求断开不会中止已经接受的部署。
 func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		containerapp.ImageUpdate
-		ImageUploadID string `json:"imageUploadId"`
-	}
-	if !readAuthJSON(w, r, &input) {
+	var input appDeploymentRequest
+	if !readAppJSON(w, r, &input) {
 		return
 	}
 	grant, _ := deploymentGrant(r)
@@ -153,6 +163,10 @@ func (s *Server) automationAppDeploy(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if !containerapp.ValidID(input.RequestID) || input.ExpectedGeneration < 1 {
 		writeJSON(w, 400, map[string]string{"error": "请提供规范 requestId 和明确的 expectedGeneration"})
+		return
+	}
+	if input.ConfigPatch != nil && !grant.CanConfigure {
+		s.writeAppError(w, r, containerapp.ErrConfigureDenied)
 		return
 	}
 	if input.ImageUploadID != "" {

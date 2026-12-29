@@ -39,7 +39,7 @@ func appCheckMain(ctx context.Context, args []string, out, stderr io.Writer) int
 	fs := flag.NewFlagSet("stacknest-deploy app check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	options := make(map[string]string)
-	for _, name := range []string{"url", "token-file", "file", "expected-generation"} {
+	for _, name := range []string{"url", "token-file", "file", "config-file", "expected-generation"} {
 		// 每个选项只允许出现一次，避免覆盖已选目标、凭据、文件或代次。
 		fs.Func(name, "", func(value string) error {
 			if _, seen := options[name]; seen || strings.TrimSpace(value) == "" {
@@ -68,13 +68,13 @@ func appCheckMain(ctx context.Context, args []string, out, stderr io.Writer) int
 	r := appCheckReport{Blockers: []checkIssue{}, Warnings: []checkIssue{}}
 	code := 0
 	if err != nil || fs.NArg() != 0 || options["file"] == "" {
-		r.block("arguments", "请使用 app check --file app.tar [--expected-generation 正整数]，不接受部署参数")
+		r.block("arguments", "请使用 app check --file app.tar [--config-file 私有文件] [--expected-generation 正整数]，不接受部署参数")
 		code = 2
 	} else if c, err := configuredClient(base, options["token-file"]); err != nil {
 		r.block("configuration", "请检查管理端地址及应用 Token 文件或环境变量")
 		code = 2
 	} else {
-		r.check(ctx, c, options["file"], expected)
+		r.check(ctx, c, options["file"], options["config-file"], expected)
 		if len(r.Blockers) > 0 {
 			code = 1
 		}
@@ -95,7 +95,7 @@ func (r *appCheckReport) block(code, message string) {
 }
 
 // check 只通过 app status 读取一次目标快照，目标不满足要求时不再读取本地镜像。
-func (r *appCheckReport) check(ctx context.Context, c *Client, file string, expected int64) {
+func (r *appCheckReport) check(ctx context.Context, c *Client, file, configFile string, expected int64) {
 	app, err := c.Application(ctx, expected)
 	if err != nil {
 		var api *APIError
@@ -110,6 +110,14 @@ func (r *appCheckReport) check(ctx context.Context, c *Client, file string, expe
 		default:
 			r.block("status", "无法读取有效的 app status，请检查连接和管理端响应")
 		}
+		return
+	}
+	if _, err := app.preparePatch(configFile, false); err != nil {
+		code := "config_patch"
+		if !app.CanConfigure {
+			code = "permission"
+		}
+		r.block(code, err.Error())
 		return
 	}
 	r.checkTarget(app, c.Token)

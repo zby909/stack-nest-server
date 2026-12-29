@@ -235,6 +235,8 @@ func (s *Server) inspectAppImage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeAppError(w http.ResponseWriter, r *http.Request, err error) {
 	status, message := 500, "Docker 应用操作暂时失败"
 	switch {
+	case errors.Is(err, containerapp.ErrConfigureDenied):
+		status, message = 403, err.Error()
 	case errors.Is(err, containerapp.ErrNotFound):
 		status, message = 404, err.Error()
 	case errors.Is(err, containerapp.ErrImageProtected), errors.Is(err, containerapp.ErrBusy), errors.Is(err, containerapp.ErrQuota), errors.Is(err, containerapp.ErrConflict), errors.Is(err, containerapp.ErrCancelTooLate):

@@ -104,6 +104,7 @@ type App struct {
 	ContainerID           string    `json:"-"`
 	ImageID               string    `json:"imageId,omitempty"`
 	Sealed                string    `json:"-"`
+	PreviousSealed        string    `json:"-"`
 	ActiveSealed          string    `json:"-"`
 	ActorID               string    `json:"-"`
 	ActorEmail            string    `json:"-"`
@@ -217,10 +218,7 @@ func (s Spec) validate(empty bool) error {
 	} else if len(s.Image) > 256 || !imagePattern.MatchString(s.Image) || strings.HasPrefix(s.Image, "sha256:") || strings.Contains(s.Image, "localhost") {
 		return invalid("镜像地址格式无效，请使用仓库镜像地址")
 	}
-	if s.Port < 1 || s.Port > 65535 {
-		return invalid("容器端口必须在 1–65535 之间")
-	}
-	if err := ValidateHealthPath(s.HealthPath); err != nil {
+	if err := s.validateConfiguration(); err != nil {
 		return err
 	}
 	if s.StartupTimeoutSeconds != 0 && (s.StartupTimeoutSeconds < 30 || s.StartupTimeoutSeconds > 300) {
@@ -228,6 +226,20 @@ func (s Spec) validate(empty bool) error {
 	}
 	if s.MemoryMiB < 64 || s.MemoryMiB > MaxMemoryMiB || s.CPUs < 0.1 || s.CPUs > MaxCPUs || math.IsNaN(s.CPUs) || math.IsInf(s.CPUs, 0) {
 		return invalid(fmt.Sprintf("内存须为 64–%d MiB，CPU 须为 0.1–%d 核", MaxMemoryMiB, MaxCPUs))
+	}
+	if s.Registry != nil && (s.Registry.Username == "" || s.Registry.Password == "" || len(s.Registry.Username) > 256 || len(s.Registry.Password) > 4096) {
+		return invalid("私有仓库需要用户名和密码 / 访问令牌")
+	}
+	return nil
+}
+
+// validateConfiguration 复用部署补丁可修改字段的校验，资源和仓库凭据仍由完整配置校验。
+func (s Spec) validateConfiguration() error {
+	if s.Port < 1 || s.Port > 65535 {
+		return invalid("容器端口必须在 1–65535 之间")
+	}
+	if err := ValidateHealthPath(s.HealthPath); err != nil {
+		return err
 	}
 	if err := s.validateContainer(); err != nil {
 		return err
@@ -244,9 +256,6 @@ func (s Spec) validate(empty bool) error {
 	}
 	if size > 16384 {
 		return invalid("环境变量总长度不能超过 16 KiB")
-	}
-	if s.Registry != nil && (s.Registry.Username == "" || s.Registry.Password == "" || len(s.Registry.Username) > 256 || len(s.Registry.Password) > 4096) {
-		return invalid("私有仓库需要用户名和密码 / 访问令牌")
 	}
 	return nil
 }

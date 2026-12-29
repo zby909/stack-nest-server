@@ -54,7 +54,7 @@ Docker 应用联调使用 [Compose 环境](../deployment/GETTING_STARTED.md)。�
 - 修改 Ent schema 后执行 `go generate ./internal/ent`，再用 `atlas migrate diff 变更名 --env local` 生成并审查迁移。
 - 手写 SQL 使用 `atlas migrate hash --dir file://migrations` 更新校验。已应用的迁移不改写。
 - 自动部署凭据使用手写 SQL 与 [独立协议](../../openapi/automation.yaml)，命令行入口为 `cmd/stacknest-deploy`；测试覆盖 Token 权限、真实分片上传与发布事务。
-- Docker 自动部署复用同一凭据存储，使用[独立入口](../../openapi/app-automation.yaml)；`internal/containerapp/automation.go` 只改镜像，`internal/postgres/app_deployment.go` 原子核对授权、基线和最近回执。
+- Docker 自动部署复用同一凭据存储，使用[独立入口](../../openapi/app-automation.yaml)；`internal/containerapp/automation.go` 合并可选的配置补丁，`internal/postgres/app_deployment.go` 在事务中复核授权、基线和绑定补丁的最近回执。
 - 同时修改 API、前端和数据库时，作为配套版本维护。
 - Docker 部署记录与超管镜像清理使用[独立契约](../../openapi/app-maintenance.yaml)和手写路由；记录与任务入队在同一数据库事务内提交。
 

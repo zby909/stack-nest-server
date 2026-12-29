@@ -18,6 +18,7 @@ const appAPIPrefix = "/api/app-deploy/v1/"
 // Application 是自动部署任务的安全摘要，不含运行环境和仓库凭据。
 type Application struct {
 	ExtraDataPaths []string `json:"extraDataPaths,omitempty"`
+	CanConfigure   bool     `json:"canConfigure"`
 	CanUploadImage bool     `json:"canUploadImage"`
 	CanDeployImage *bool    `json:"canDeployImage,omitempty"`
 	Port           int      `json:"port,omitempty"`
@@ -51,6 +52,11 @@ func (c *Client) Application(ctx context.Context, generation int64) (Application
 
 // DeployApplication 有界重试使用同一请求编号及基线，不重新查询后盲目覆盖新版本。
 func (c *Client) DeployApplication(ctx context.Context, image string, expected int64, requestID string) (Application, error) {
+	return c.deployApplication(ctx, image, expected, requestID, "")
+}
+
+// deployApplication 按原基线检查配置，只有明确的下一代回执重试跳过合并。
+func (c *Client) deployApplication(ctx context.Context, image string, expected int64, requestID, configFile string) (Application, error) {
 	current, err := c.Application(ctx, 0)
 	if err != nil {
 		return Application{}, err
@@ -69,23 +75,40 @@ func (c *Client) DeployApplication(ctx context.Context, image string, expected i
 	if expected == 0 {
 		expected = current.Generation
 	}
+	if current.Generation != expected && (requestID == "" || current.Generation != expected+1) {
+		return Application{}, errors.New("应用代次已变化，请核实后再部署")
+	}
+	patch, err := current.preparePatch(configFile, current.Generation != expected)
+	if err != nil {
+		return Application{}, err
+	}
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
-	return c.submitApplication(ctx, current.AppID, image, "", expected, requestID)
+	return c.submitApplication(ctx, current.AppID, image, "", expected, requestID, patch)
 }
 
 // submitApplication 两种镜像来源共用同一代次和回执检查。
-func (c *Client) submitApplication(ctx context.Context, appID, image, uploadID string, expected int64, requestID string) (Application, error) {
+func (c *Client) submitApplication(ctx context.Context, appID, image, uploadID string, expected int64, requestID string, patch json.RawMessage) (Application, error) {
 	payload := map[string]any{"image": image, "expectedGeneration": expected, "requestId": requestID}
 	if uploadID != "" {
 		payload["imageUploadId"] = uploadID
 	}
-	body, _ := json.Marshal(payload)
+	if patch != nil {
+		payload["configPatch"] = patch
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return Application{}, errors.New("无法编码应用部署请求")
+	}
 	var result Application
-	err := c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
+	err = c.retry(ctx, func() error { return c.requestEndpoint(ctx, "POST", appAPIPrefix+"deploy", body, nil, &result) })
 	if err != nil {
 		var api *APIError
+		if patch != nil && errors.As(err, &api) {
+			// 配置请求的错误正文和响应头可能包含私有输入，保留状态码和安全的重试标识。
+			api.Message, api.RequestID = "请核对配置、授权和原代次，重试须使用相同补丁", requestID
+		}
 		if errors.As(err, &api) && (api.Status == 403 || (uploadID != "" && api.Status == 422)) {
 			return Application{}, err
 		}

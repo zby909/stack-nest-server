@@ -28,6 +28,7 @@ type Token struct {
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	CanPublish     bool       `json:"canPublish"`
+	CanConfigure   bool       `json:"canConfigure,omitempty"`
 	CanUploadImage bool       `json:"canUploadImage,omitempty"`
 	ImageSource    string     `json:"imageSource,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -99,7 +100,7 @@ type AppStore interface {
 	AuthenticateDeployToken(context.Context, string) (Grant, error)
 }
 
-// NewApp 复用随机凭据格式，仅授权更新一个已有应用的镜像版本。
+// NewApp 默认只授权更新一个应用的镜像，配置权限须在签发时另行指定。
 func NewApp(appID, name string, days int) (Token, string, error) {
 	token, plain, err := New("", name, days, false)
 	token.AppID = appID

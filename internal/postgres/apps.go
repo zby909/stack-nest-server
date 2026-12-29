@@ -10,7 +10,7 @@ import (
 	"stacknest/server/internal/containerapp"
 )
 
-const appColumns = `a.id,a.owner_user_id,u.email,a.name,a.slug,a.sealed,a.active_sealed,a.image_id,a.container_id,a.generation,a.action,a.status,a.error,a.actor_id,a.actor_email,a.created_at,a.updated_at,a.memory_mib`
+const appColumns = `a.id,a.owner_user_id,u.email,a.name,a.slug,a.sealed,a.active_sealed,a.previous_sealed,a.image_id,a.container_id,a.generation,a.action,a.status,a.error,a.actor_id,a.actor_email,a.created_at,a.updated_at,a.memory_mib`
 
 // scanApp 从固定列顺序读取持久化应用。
 func scanApp(row interface{ Scan(...any) error }) (containerapp.App, error) {
@@ -20,7 +20,7 @@ func scanApp(row interface{ Scan(...any) error }) (containerapp.App, error) {
 // scanAppRow 领取时一次读出持久化的回退编号，避免在任务重试时改用可变标签。
 func scanAppRow(row interface{ Scan(...any) error }, claim bool) (containerapp.App, error) {
 	var a containerapp.App
-	fields := []any{&a.ID, &a.OwnerID, &a.OwnerEmail, &a.Name, &a.Slug, &a.Sealed, &a.ActiveSealed, &a.ImageID, &a.ContainerID, &a.Generation, &a.Action, &a.Status, &a.Error, &a.ActorID, &a.ActorEmail, &a.CreatedAt, &a.UpdatedAt, &a.MemoryMiB}
+	fields := []any{&a.ID, &a.OwnerID, &a.OwnerEmail, &a.Name, &a.Slug, &a.Sealed, &a.ActiveSealed, &a.PreviousSealed, &a.ImageID, &a.ContainerID, &a.Generation, &a.Action, &a.Status, &a.Error, &a.ActorID, &a.ActorEmail, &a.CreatedAt, &a.UpdatedAt, &a.MemoryMiB}
 	if claim {
 		fields = append(fields, &a.RollbackImageID)
 	}
@@ -208,7 +208,7 @@ func (s *Store) RecoverApps(ctx context.Context) error {
 // CancelPendingApp 只结束仍在排队的同一部署；已领取或已完成的任务不被覆盖。
 func (s *Store) CancelPendingApp(ctx context.Context, a containerapp.App) error {
 	_, err := s.db.ExecContext(ctx, `WITH canceled AS (
-        UPDATE container_apps SET status='error',action='',error=$3,sealed=$4,memory_mib=$5,updated_at=now()
+        UPDATE container_apps SET status='error',action='',error=$3,sealed=$4,previous_sealed='',memory_mib=$5,updated_at=now()
         WHERE id=$1 AND generation=$2 AND status='pending' AND action='deploy' RETURNING id,generation)
         UPDATE app_deployments d SET status='canceled',image_id='',message=$3,finished_at=now()
         FROM canceled c WHERE d.app_id=c.id AND d.generation=c.generation AND d.finished_at IS NULL`, a.ID, a.Generation, containerapp.ErrDeployCanceled.Error(), a.Sealed, a.MemoryMiB)
@@ -249,7 +249,7 @@ func (s *Store) CompleteApp(ctx context.Context, a containerapp.App, result cont
 		historyStatus = "canceled"
 	}
 	_, err := s.db.ExecContext(ctx, `WITH completed AS (
-        UPDATE container_apps SET status=$3,action='',error=$4,sealed=$5,active_sealed=$6,container_id=$7,image_id=$8,memory_mib=$9,updated_at=now()
+        UPDATE container_apps SET status=$3,action='',error=$4,sealed=$5,active_sealed=$6,previous_sealed='',container_id=$7,image_id=$8,memory_mib=$9,updated_at=now()
         WHERE id=$1 AND generation=$2 RETURNING id,generation)
         UPDATE app_deployments d SET status=$10,image_id=$11,message=left($4,4096),finished_at=now()
         FROM completed a WHERE d.app_id=a.id AND d.generation=a.generation AND d.finished_at IS NULL`,

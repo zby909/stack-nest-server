@@ -217,13 +217,13 @@ func (s *Service) Queue(ctx context.Context, id string, actor Actor, action stri
 	if generation != current.Generation || current.Status == "pending" || current.Status == "deploying" {
 		return App{}, ErrBusy
 	}
-	if current.Status == "empty" && action != "delete" {
+	if current.Image == "" && action != "delete" {
 		return App{}, invalid("请先部署镜像")
 	}
 	if _, local := ArchiveID(current.Image); local && (action == "start" || action == "restart") && !ValidImageID(current.ImageID) {
 		return App{}, invalid("尚无可启动的镜像，请重新上传镜像包")
 	}
-	if current.Status != "empty" && s.runtime.Health(ctx) != nil {
+	if current.Image != "" && s.runtime.Health(ctx) != nil {
 		return App{}, ErrUnavailable
 	}
 	a, err := s.store.QueueApp(ctx, id, actor, action, generation)
@@ -235,7 +235,7 @@ func (s *Service) Queue(ctx context.Context, id string, actor Actor, action stri
 
 // State 只检查已授权应用的容器状态，不泄漏 Docker 的完整 inspect。
 func (s *Service) State(ctx context.Context, a App) (Result, error) {
-	if a.Status == "empty" || (a.Action == "delete" && a.Image == "" && a.ContainerID == "") {
+	if a.Status == "empty" || (a.Image == "" && a.ContainerID == "" && (a.Action == "delete" || a.Status == "error")) {
 		return Result{}, ErrNotFound
 	}
 	return s.runtime.State(ctx, a.ID, a.ContainerID)
@@ -362,10 +362,14 @@ func (s *Service) execute(ctx context.Context, a App) bool {
 			result.ImageID = a.ImageID
 		}
 		// 更新失败恢复原有配置，保留运行器已回退的旧容器。
-		if a.Action == "deploy" && a.ActiveSealed != "" {
-			a.Sealed = a.ActiveSealed
-			if old, openErr := open(s.secret, a.ID, a.Sealed); openErr == nil {
+		if previous := a.recoveryConfig(); a.Action == "deploy" && previous != "" {
+			a.Sealed = previous
+			if old, openErr := open(s.secret, a.ID, previous); openErr == nil {
+				message = RedactLog(fmt.Sprint(err), spec, old)
 				a.MemoryMiB = old.MemoryMiB
+				if old.Image == "" {
+					result.ContainerID, result.ImageID = "", ""
+				}
 			}
 		}
 	} else if a.Action == "deploy" || a.Action == "start" {

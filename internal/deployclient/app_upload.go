@@ -26,6 +26,11 @@ func validAppArchiveFile(name string, stat os.FileInfo) bool {
 
 // UploadApplication 在原基线上先检查再传片，已经提交的同一请求仍可按原基线取回回执。
 func (c *Client) UploadApplication(ctx context.Context, file string, expected int64, requestID string, progress io.Writer) (Application, error) {
+	return c.uploadApplication(ctx, file, expected, requestID, progress, "")
+}
+
+// uploadApplication 配置只随最终提交发送，分片会话不保存配置内容。
+func (c *Client) uploadApplication(ctx context.Context, file string, expected int64, requestID string, progress io.Writer, configFile string) (Application, error) {
 	f, stat, err := openAppArchive(file)
 	if err != nil {
 		return Application{}, err
@@ -48,6 +53,10 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 	if current.Generation == expected && (current.Status == "pending" || current.Status == "deploying") {
 		return Application{}, errors.New("应用正在执行任务，请稍后再试")
 	}
+	patch, err := current.preparePatch(configFile, current.Generation != expected)
+	if err != nil {
+		return Application{}, err
+	}
 	// 显式 request-id 在原代次也可能创建新上传。只有已前进一代的回执重试跳过扫描。
 	if current.Generation == expected {
 		if err := c.checkBeforeUpload(ctx, current, f, stat, progress); err != nil {
@@ -64,7 +73,11 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
 	if requestID == "" {
-		identity, _ := json.Marshal([]any{c.BaseURL, c.Token, current.AppID, expected, name, digest})
+		parts := []any{c.BaseURL, c.Token, current.AppID, expected, name, digest}
+		if patch != nil {
+			parts = append(parts, patch)
+		}
+		identity, _ := json.Marshal(parts)
 		requestID = uuid.NewHash(sha256.New(), uuid.NameSpaceURL, identity, 8).String()
 	}
 	if progress != nil {
@@ -83,5 +96,5 @@ func (c *Client) UploadApplication(ctx context.Context, file string, expected in
 	if err = c.sendChunks(ctx, f, meta, &status, progress); err != nil {
 		return Application{}, fmt.Errorf("镜像包传输中断，使用原文件和 --expected-generation %d --request-id %s 继续：%w", expected, requestID, err)
 	}
-	return c.submitApplication(ctx, current.AppID, "", requestID, expected, requestID)
+	return c.submitApplication(ctx, current.AppID, "", requestID, expected, requestID, patch)
 }

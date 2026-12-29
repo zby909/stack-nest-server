@@ -1,4 +1,4 @@
-h1:ATTK23Qs29eTaitih4hXClYnfddNMRG5e06weWB0iBs=
+h1:8cO5ruNL2q7gSitypPx0PtRdFLGvrxl5dtFjeYc9pM8=
 20260922150000_initial.sql h1:d6wuFEEwvu7npp77mMGTKpj0TqMCNSCKRY4Z9qOHIzI=
 20260928075537_email_auth.sql h1:3r/f5KPaXueXn+oftiNRqSR84xBqCou1LglTzwF/4Ao=
 20260929090000_project_owner.sql h1:BWtgdDYy1rE4i1+eq83NZCG7IOAPD+1dr0n9Uz/jq2g=
@@ -14,3 +14,4 @@ h1:ATTK23Qs29eTaitih4hXClYnfddNMRG5e06weWB0iBs=
 20261221090000_user_app_limits.sql h1:UoEpGYoz0rUvi6HNvigQkkU8tp2RHwW0QZIwiQ8HiWA=
 20261227090000_app_token_image_source.sql h1:VXxphDadI5dogXhnz9j4gr30tzzUMdfOtPwR+5XHMjk=
 20261228090000_app_container_limits.sql h1:xGg8/0gTr+/P/HgJkFL4rwQPiyt0wtwzA3MAvicGYME=
+20261230090000_app_token_configuration.sql h1:lioXoKA5bW0vyLbGmOfXDAxCi/gBT6ZycfHVZvzX0Ek=
