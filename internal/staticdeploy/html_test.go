@@ -16,7 +16,7 @@ func TestPublishSingleHTML(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			deployer := New(Config{DataDir: dir, MaxFiles: 5000, MaxBytes: 200 << 20})
-			stats, err := deployer.Publish(context.Background(), "demo", name, bytes.NewReader(content))
+			stats, err := deployer.Publish(context.Background(), "demo", name, "", bytes.NewReader(content))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestSingleHTMLBoundaries(t *testing.T) {
 			if tc.cancel {
 				cancel()
 			}
-			_, err := New(Config{DataDir: dir, MaxFiles: 5000, MaxBytes: tc.limit}).Publish(ctx, "demo", "page.html", bytes.NewReader(tc.content))
+			_, err := New(Config{DataDir: dir, MaxFiles: 5000, MaxBytes: tc.limit}).Publish(ctx, "demo", "page.html", "", bytes.NewReader(tc.content))
 			if err == nil {
 				t.Fatal("invalid upload published")
 			}

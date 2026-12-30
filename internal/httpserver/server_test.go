@@ -303,7 +303,7 @@ func TestProjectZipWithoutIndexReturnsBadRequest(t *testing.T) {
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body.String())
 	}
-	if !strings.Contains(recorder.Body.String(), "index.html") {
+	if !strings.Contains(recorder.Body.String(), "没有可用的 HTML 首页") {
 		t.Fatalf("unexpected error: %s", recorder.Body.String())
 	}
 }

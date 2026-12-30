@@ -37,12 +37,12 @@ func (d *Deployer) versionDirectory(slug, slot string) (string, error) {
 }
 
 // PrepareDraft 按正式上传的限制验证解压，但只写入不可直接公开的私有目录。
-func (d *Deployer) PrepareDraft(ctx context.Context, slug, id, fileName string, source io.Reader) (project.PublishedFiles, error) {
+func (d *Deployer) PrepareDraft(ctx context.Context, slug, id, fileName, entry string, source io.Reader) (project.PublishedFiles, error) {
 	destination, err := d.versionDirectory(slug, id)
 	if err != nil || !validVersionID(id) {
 		return project.PublishedFiles{}, project.ErrVersionConflict
 	}
-	root, tempDir, stats, err := d.prepareSite(ctx, fileName, source)
+	root, tempDir, stats, err := d.prepareSite(ctx, fileName, entry, source)
 	if err != nil {
 		return project.PublishedFiles{}, err
 	}

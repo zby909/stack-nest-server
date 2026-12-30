@@ -43,7 +43,7 @@ func TestPublishNestedRootStats(t *testing.T) {
 	source := zipEntries(t, map[string]string{"site/index.html": "hello", "notes.txt": "unpublished"})
 	ctx := context.Background()
 	d := New(Config{DataDir: t.TempDir(), MaxFiles: 10, MaxBytes: 1024})
-	stats, err := d.Publish(ctx, "nested", "site.zip", bytes.NewReader(source))
+	stats, err := d.Publish(ctx, "nested", "site.zip", "", bytes.NewReader(source))
 	if err != nil || stats != (project.PublishedFiles{Bytes: 5, Count: 1}) {
 		t.Fatalf("published stats: %+v, %v", stats, err)
 	}
@@ -54,7 +54,7 @@ func TestPublishNestedRootStats(t *testing.T) {
 		t.Fatalf("disk stats: %+v, %v", actual, err)
 	}
 	limited := New(Config{DataDir: t.TempDir(), MaxFiles: 10, MaxBytes: 5})
-	if _, err := limited.Publish(ctx, "nested", "site.zip", bytes.NewReader(source)); err == nil {
+	if _, err := limited.Publish(ctx, "nested", "site.zip", "", bytes.NewReader(source)); err == nil {
 		t.Fatal("extraction ignored bytes outside the published root")
 	}
 }
@@ -74,7 +74,7 @@ func TestPublishSameSlugConcurrently(t *testing.T) {
 	for range 2 {
 		go func() {
 			defer wait.Done()
-			_, err := deployer.Publish(context.Background(), "same-slug", "site.zip", bytes.NewReader(source))
+			_, err := deployer.Publish(context.Background(), "same-slug", "site.zip", "", bytes.NewReader(source))
 			results <- err
 		}()
 	}

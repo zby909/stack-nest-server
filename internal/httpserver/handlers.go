@@ -155,6 +155,7 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, slug gene
 func (s *Server) writeProjectError(w http.ResponseWriter, r *http.Request, err error) string {
 	code, message := http.StatusInternalServerError, "项目操作失败，请根据请求编号查看服务日志"
 	var tooLarge *http.MaxBytesError
+	var needsEntry *project.EntryRequiredError
 	switch {
 	case errors.Is(err, storage.ErrInsufficient):
 		code, message = http.StatusInsufficientStorage, uploadStorageReason(s.requestUser(r), false)
@@ -176,6 +177,9 @@ func (s *Server) writeProjectError(w http.ResponseWriter, r *http.Request, err e
 		code, message = http.StatusConflict, "部署文件缺失或异常，请刷新项目或联系管理员检查"
 	case errors.Is(err, project.ErrInvalidSlug):
 		code, message = http.StatusBadRequest, "Slug 只能包含小写字母、数字和连字符，长度 1-52，且不能以连字符开头或结尾"
+	case errors.As(err, &needsEntry):
+		// 旧版表单没有可恢复的上传编号，提示使用支持选择首页的上传流程。
+		code, message = http.StatusBadRequest, "此表单要求压缩包包含 index.html。请使用项目页或新版 CLI 上传并选择首页"
 	case errors.Is(err, project.ErrInvalidArchive):
 		code, message = http.StatusBadRequest, "压缩包无效或不符合部署规则"
 		var invalid *project.InvalidArchiveError

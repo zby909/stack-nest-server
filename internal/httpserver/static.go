@@ -59,6 +59,17 @@ func (s *Server) serveSite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		// ServeFile 会把嵌套首页重定向到目录，目录又会回退到根入口。
+		if info.Mode().IsRegular() && strings.HasSuffix(relativePath, "/index.html") {
+			file, err := os.Open(target)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer file.Close()
+			http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+			return
+		}
 		http.ServeFile(w, r, target)
 		return
 	}

@@ -244,6 +244,22 @@ components:
         minChunkSize: {type: integer, format: int64, description: 单片最小字节数，最后一片可更小；存在此字段表示支持可变分片}
         expiresAt: {type: string, format: date-time}
         completed: {type: boolean}
+    CompleteUploadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        entry: {type: string, maxLength: 1024, description: 从 422 响应 entries 中选择的归档内 HTML 相对路径（最多 1024 UTF-8 字节）}
+    EntryRequiredResponse:
+      type: object
+      required: [code, error, entries]
+      properties:
+        code: {type: string, enum: [entry_required]}
+        error: {type: string}
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: {type: string, maxLength: 1024}
     PublishedFile:
       type: object
       required: [path, bytes]

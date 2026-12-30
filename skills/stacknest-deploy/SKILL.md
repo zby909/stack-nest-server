@@ -5,19 +5,23 @@ description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进�
 
 # StackNest 部署
 
-使用 `stacknest-deploy` CLI；它负责上传校验、任务提交和有限重试，无需重写 HTTP 协议。
+使用 `stacknest-deploy` CLI 执行上传、校验和发布。除非用户明确要求，遇错不改用浏览器登录、上传或发布，也不自行重写 HTTP 请求。
+
+如果 AI 工具拦截了终端执行、文件读取或联网，请说明具体受阻的操作，并申请该操作需要的权限。CLI 尚未运行时，不要把问题归因于管理端地址或 Token。获准后从受阻步骤继续，无需默认开启完全访问。
 
 ## 选择流程
 
-- HTML / HTM / ZIP / RAR、静态构建产物：读 [静态站点](references/static.md)。默认生成预览；用户明确要求上线时发布该次确切版本，不重复确认。
+- HTML / HTM / ZIP / RAR 或静态构建产物按[静态站点](references/static.md)处理。用户已授权静态部署时，核对目标后继续上传，缺少默认首页时由用户选择。默认生成预览，明确要求上线时发布该次确切版本，不重复确认。
 - 为 StackNest 编写 Dockerfile、构建或检查镜像时，先读 [Docker 应用](references/docker.md) 的「单镜像制作规范」。仅制作镜像时按目标端口和持久化目录适配，无需 Token 或安装 CLI，不推送、不部署。
 - 只需核对镜像包与指定应用是否匹配时，读 [Docker 应用](references/docker.md)，用 `app status` 确认目标和代次，再执行 `app check --file app.tar --expected-generation N`。报告阻断项、建议和未验证的运行条件后结束，不上传、不部署。
 - Docker 首次部署、上传、更新或查询时读 [Docker 应用](references/docker.md)。核对镜像来源、端口、健康路径和持久化目录。已获部署授权时，v1.10.0+ CLI 直接运行 `app deploy --file`，上传前会自动预检，无需另跑 `app check`。阻断时停止。`app deploy` 直接更新正式应用。查询或配置请求不授权部署。
 - 默认沿用应用配置。v1.10.0+ 平台和 CLI 支持 `--config-file`。仅在用户明确要求核对或应用补丁、`app status` 返回 `canConfigure: true` 时引用用户指定的私有 JSON 文件。仅授权检查时只执行 `app check`。不读取或输出文件内容，不把凭据放入镜像、代码或聊天。若权限不足，停止并说明需要勾选「允许修改应用配置」，不丢弃补丁继续部署。
-- 仅配置客户端：验证连接和绑定目标后结束，不上传或部署。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别；两个都拒绝认证时修复凭据，不猜目标。
+- 用户仅要求初始化或配置客户端时，验证连接和绑定目标后结束，不上传、不发布。类型未知且已有 Token 时，可用只读 `status`、`app status` 识别。两个都拒绝认证时修复凭据，不猜目标。
 - 用户要求更新本 Skill 时，从[官方 Skill 目录](https://github.com/zby909/stack-nest-server/tree/main/skills/stacknest-deploy)同步到当前安装目录，保留已有的 `references/local-config.md`（含平台预填地址和私有配置）。
 
 ## 连接与本机配置
+
+管理端应使用后台根地址，例如 `https://admin.example.com`。用户复制的是已确认的后台页面（如 `/projects/项目名/settings`）时，只取同一来源的协议、主机和端口。不能把项目站点、预览链接或 API 地址当作管理端。提示地址格式不正确时，先核对预填地址和本次输入，再用根地址执行只读 `status` 或 `app status`。来源不明或与已有凭据绑定冲突时停止。
 
 1. 读取 [本机配置](references/local-config.md)。依次使用本次指定的地址、项目配置或 `STACKNEST_URL`、已绑定的管理端、平台预填的默认管理端。有地址就不再询问。不同管理端之间不复用 Token；地址与凭据绑定冲突时先停止核对。依次检查已配置的 CLI、PATH 和下方默认位置，不遍历其他项目寻找凭据。
 2. 用 `version`、`--help` 检查 CLI 和平台兼容性。静态上传需 `v1.0.0-rc.2+`，替换草稿需 `v1.0.0-rc.4+`，Docker 仓库部署需 `v1.0.0-rc.10+`，本地镜像包部署需 `v1.5.0+`，空应用首次部署仓库镜像或双来源授权需 `v1.8.0+`。独立 `app check` 和 `app deploy --file` 自动预检需 `v1.10.0+` CLI 和可返回 `canUploadImage` 的平台。工具缺失或版本过低时按下方步骤安装兼容版本。
@@ -34,12 +38,16 @@ description: "为 StackNest 编写或检查 Dockerfile、打包单容器多进�
 | 系统 | 默认可执行文件 |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\StackNest\bin\stacknest-deploy.exe` |
-| macOS | `~/Library/Application Support/StackNest/bin/stacknest-deploy` |
+| macOS | `"$HOME/Library/Application Support/StackNest/bin/stacknest-deploy"` |
 | Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/stacknest/bin/stacknest-deploy` |
 
 展开环境变量和用户目录后使用绝对路径。识别系统与架构，从[官方发布页](https://github.com/zby909/stack-nest-server/releases)下载兼容版本到临时目录，校验配套 SHA-256 并运行 `version` 核对后，再安装到目标位置；保留 LICENSE / NOTICE，Unix 下设置可执行权限。安装失败保留原工具，不自动迁移或删除旧路径。
 
-将实际 CLI 路径记入私有配置，后续直接复用；不需要修改 PATH 或管理员权限。默认位置不可写时再询问替代位置，不退回每个项目各装一份。
+macOS（`uname -s` 为 `Darwin`）按 `uname -m` 选包，`arm64` 对应 `darwin-arm64`，`x86_64` 对应 `darwin-amd64`。例如下载官方附件 `stacknest-deploy-版本-darwin-arm64.tar.gz` 和对应的 `.sha256` 文件，在同一目录执行 `shasum -a 256 -c stacknest-deploy-版本-darwin-arm64.tar.gz.sha256`。“版本”须含 `v` 前缀。
+
+默认路径含空格，使用 `cli="$HOME/Library/Application Support/StackNest/bin/stacknest-deploy"`。先运行 `"$cli" version` 检查本机执行情况（不发请求），再用 `"$cli" status` 和已配置的地址、凭据核对静态项目。失败时报告所在步骤、退出码和脱敏错误，不关闭系统安全功能。
+
+将实际 CLI 路径记入私有配置，后续直接复用。不需要修改 PATH 或管理员权限。默认位置不可写时再询问替代位置，不退回每个项目各装一份。
 
 ## 执行与交付
 

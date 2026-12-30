@@ -282,6 +282,21 @@ func (e DeploymentStatus) Valid() bool {
 	}
 }
 
+// Defines values for EntryRequiredResponseCode.
+const (
+	EntryRequired EntryRequiredResponseCode = "entry_required"
+)
+
+// Valid indicates whether the value is a known member of the EntryRequiredResponseCode enum.
+func (e EntryRequiredResponseCode) Valid() bool {
+	switch e {
+	case EntryRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileChangeKind.
 const (
 	Added    FileChangeKind = "added"
@@ -493,6 +508,12 @@ type BackupSuccess struct {
 	TotalBytes    int64     `json:"totalBytes"`
 }
 
+// CompleteUploadRequest defines model for CompleteUploadRequest.
+type CompleteUploadRequest struct {
+	// Entry 从 422 响应 entries 中选择的归档内 HTML 相对路径（最多 1024 UTF-8 字节）
+	Entry *string `json:"entry,omitempty"`
+}
+
 // Deployment defines model for Deployment.
 type Deployment struct {
 	CreatedAt time.Time `json:"createdAt"`
@@ -526,6 +547,16 @@ type EditProjectRequest struct {
 type EmailRequest struct {
 	Email openapi_types.Email `json:"email"`
 }
+
+// EntryRequiredResponse defines model for EntryRequiredResponse.
+type EntryRequiredResponse struct {
+	Code    EntryRequiredResponseCode `json:"code"`
+	Entries []string                  `json:"entries"`
+	Error   string                    `json:"error"`
+}
+
+// EntryRequiredResponseCode defines model for EntryRequiredResponse.Code.
+type EntryRequiredResponseCode string
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {

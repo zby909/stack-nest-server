@@ -17,7 +17,7 @@ func TestPublicationRecovery(t *testing.T) {
 		t.Run(map[bool]string{false: "before commit", true: "after commit"}[committed], func(t *testing.T) {
 			root := t.TempDir()
 			deployer := New(Config{DataDir: root, MaxFiles: 10, MaxBytes: 1024})
-			if _, err := deployer.Publish(context.Background(), "demo", "site.zip", bytes.NewReader(testZip(t))); err != nil {
+			if _, err := deployer.Publish(context.Background(), "demo", "site.zip", "", bytes.NewReader(testZip(t))); err != nil {
 				t.Fatal(err)
 			}
 			restarted := New(Config{DataDir: root, MaxFiles: 10, MaxBytes: 1024})
@@ -38,7 +38,7 @@ func TestPublicationRecovery(t *testing.T) {
 				t.Fatalf("journal retained: %v", err)
 			}
 			if !committed {
-				if _, err := restarted.Publish(context.Background(), "demo", "site.zip", bytes.NewReader(testZip(t))); err != nil {
+				if _, err := restarted.Publish(context.Background(), "demo", "site.zip", "", bytes.NewReader(testZip(t))); err != nil {
 					t.Fatalf("slug still stranded: %v", err)
 				}
 			}
@@ -50,7 +50,7 @@ func TestPublicationRecovery(t *testing.T) {
 func TestPublicationRecoveryPreservesUnknownOutcome(t *testing.T) {
 	root := t.TempDir()
 	deployer := New(Config{DataDir: root, MaxFiles: 10, MaxBytes: 1024})
-	if _, err := deployer.Publish(context.Background(), "demo", "site.zip", bytes.NewReader(testZip(t))); err != nil {
+	if _, err := deployer.Publish(context.Background(), "demo", "site.zip", "", bytes.NewReader(testZip(t))); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("database unavailable")

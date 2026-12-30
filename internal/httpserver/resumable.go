@@ -179,8 +179,59 @@ func (s *Server) DeleteUpload(w http.ResponseWriter, r *http.Request, id string)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// CompleteUploadRequestBodyLimit 限制首页选择请求，避免完成接口读取无界 JSON。
+const CompleteUploadRequestBodyLimit int64 = 32 << 10
+
+type completeUploadRequest struct {
+	Entry string `json:"entry"`
+}
+
+type entryRequiredResponse struct {
+	Code    string   `json:"code"`
+	Error   string   `json:"error"`
+	Entries []string `json:"entries"`
+}
+
+// readCompleteUploadRequest 兼容空请求体和空 JSON 对象，只接受可选的 entry 字段。
+func readCompleteUploadRequest(w http.ResponseWriter, r *http.Request) (completeUploadRequest, bool) {
+	if r.Body == nil {
+		return completeUploadRequest{}, true
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, CompleteUploadRequestBodyLimit))
+	decoder.DisallowUnknownFields()
+	var body *completeUploadRequest
+	if err := decoder.Decode(&body); err != nil {
+		if errors.Is(err, io.EOF) {
+			return completeUploadRequest{}, true
+		}
+		var tooLarge *http.MaxBytesError
+		message := "完成请求体无效，请发送 {} 或 {\"entry\":\"首页路径\"}"
+		code := http.StatusBadRequest
+		if errors.As(err, &tooLarge) {
+			code = http.StatusRequestEntityTooLarge
+			message = "首页选择请求体不能超过 32 KiB"
+		}
+		writeJSON(w, code, generated.ErrorResponse{Error: message})
+		return completeUploadRequest{}, false
+	}
+	if body == nil {
+		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "完成请求体必须是 JSON 对象"})
+		return completeUploadRequest{}, false
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "完成请求体只能包含一个 JSON 对象"})
+		return completeUploadRequest{}, false
+	}
+	return *body, true
+}
+
 // CompleteUpload 使用固定部署编号确认发布结果，连接断开后仍完成已开始的事务。
 func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id string) {
+	request, ok := readCompleteUploadRequest(w, r)
+	if !ok {
+		return
+	}
 	user := s.requestUser(r)
 	ticket, err := s.uploads.ForCompletion(r.Context(), id, s.uploadOwner(r))
 	if err != nil {
@@ -205,6 +256,7 @@ func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id strin
 	defer s.uploadMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
+	recordActivity := true
 	ticket, err = s.uploads.Publish(ctx, id, s.uploadOwner(r), func(ticket resumable.Ticket, source io.Reader) (string, error) {
 		input := ticket.Request
 		action := "upload"
@@ -216,21 +268,29 @@ func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id strin
 		}
 		event := newActivity(r, action)
 		event.Slug, event.FileName, event.ArchiveBytes = ticket.TargetSlug, input.FileName, input.Size
-		defer s.finishActivity(r.WithContext(ctx), event)
+		defer func() {
+			if recordActivity {
+				s.finishActivity(r.WithContext(ctx), event)
+			}
+		}()
 		var result project.CreatedProject
 		var err error
 		if input.Kind == "update" {
 			if actor.ProjectID == "" {
 				actor.ProjectID = input.ProjectID
 			}
-			result, err = s.projects.UpdateAs(ctx, ticket.TargetSlug, actor, project.UpdateInput{ReplaceDraftID: input.ReplaceDraftID, Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, ExpectedID: input.ExpectedID, FileName: input.FileName, Source: source})
+			result, err = s.projects.UpdateAs(ctx, ticket.TargetSlug, actor, project.UpdateInput{Entry: request.Entry, ReplaceDraftID: input.ReplaceDraftID, Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, ExpectedID: input.ExpectedID, FileName: input.FileName, Source: source})
 		} else {
-			result, err = s.projects.Create(ctx, project.CreateInput{Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, OwnerID: user.ID, OwnerEmail: user.Email, Name: input.Name, Description: input.Description, Slug: ticket.TargetSlug, FileName: input.FileName, Source: source})
+			result, err = s.projects.Create(ctx, project.CreateInput{Entry: request.Entry, Preview: input.Preview, Notes: input.Notes, DeploymentID: "dep-" + id, OwnerID: user.ID, OwnerEmail: user.Email, Name: input.Name, Description: input.Description, Slug: ticket.TargetSlug, FileName: input.FileName, Source: source})
 		}
 		if err != nil {
 			event.Message = "续传文件发布失败，请根据请求编号检查"
+			var entryRequired *project.EntryRequiredError
 			var invalid *project.InvalidArchiveError
 			switch {
+			case errors.As(err, &entryRequired):
+				// 首页选择是发布流程中的用户确认，不记录为失败操作。
+				recordActivity = false
 			case errors.As(err, &invalid):
 				event.Message = invalid.Reason
 			case errors.Is(err, project.ErrVersionConflict):
@@ -258,6 +318,15 @@ func (s *Server) CompleteUpload(w http.ResponseWriter, r *http.Request, id strin
 		return result.Project.ID, nil
 	})
 	if err != nil {
+		var entryRequired *project.EntryRequiredError
+		if errors.As(err, &entryRequired) && len(entryRequired.Entries) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, entryRequiredResponse{
+				Code:    "entry_required",
+				Error:   entryRequired.Error(),
+				Entries: append([]string(nil), entryRequired.Entries...),
+			})
+			return
+		}
 		s.writeUploadError(w, r, err)
 		return
 	}

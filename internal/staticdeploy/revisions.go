@@ -93,7 +93,7 @@ func (d *Deployer) StageRevision(ctx context.Context, input project.RevisionInpu
 		if input.Source == nil {
 			return nil, project.NewInvalidArchiveError("请选择 ZIP、RAR 或 HTML 文件")
 		}
-		prepared, tempDir, stats, err := d.prepareSite(ctx, input.FileName, input.Source)
+		prepared, tempDir, stats, err := d.prepareSite(ctx, input.FileName, input.Entry, input.Source)
 		if err != nil {
 			return nil, err
 		}

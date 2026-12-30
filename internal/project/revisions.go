@@ -85,7 +85,7 @@ func (s *Service) revise(ctx context.Context, slug string, actor Actor, input Up
 	}
 	revision, err := s.publisher.StageRevision(ctx, RevisionInput{
 		DraftID: draftID, Slug: slug, ProjectID: value.ID, FromID: input.ExpectedID, ToID: next.ID,
-		FileName: input.FileName, Source: input.Source, Rollback: revert,
+		FileName: input.FileName, Entry: input.Entry, Source: input.Source, Rollback: revert,
 	})
 	if err != nil {
 		return CreatedProject{}, fmt.Errorf("stage project revision: %w", err)

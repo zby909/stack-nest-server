@@ -4,8 +4,10 @@
 package generated
 
 import (
+	"encoding/json"
 	"time"
 
+	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -194,6 +196,11 @@ type AppendUploadParams struct {
 	UploadOffset int64 `json:"Upload-Offset"`
 }
 
+// CompleteUpload422JSONResponseBody defines parameters for CompleteUpload.
+type CompleteUpload422JSONResponseBody struct {
+	union json.RawMessage
+}
+
 // CreateAppJSONRequestBody defines body for CreateApp for application/json ContentType.
 type CreateAppJSONRequestBody = AppInput
 
@@ -230,5 +237,70 @@ type PublishDraftJSONRequestBody PublishDraftJSONBody
 // CreateUploadJSONRequestBody defines body for CreateUpload for application/json ContentType.
 type CreateUploadJSONRequestBody = UploadRequest
 
+// CompleteUploadJSONRequestBody defines body for CompleteUpload for application/json ContentType.
+type CompleteUploadJSONRequestBody = CompleteUploadRequest
+
 // AddUserJSONRequestBody defines body for AddUser for application/json ContentType.
 type AddUserJSONRequestBody = AddUserRequest
+
+// AsEntryRequiredResponse returns the union data inside the CompleteUpload422JSONResponseBody as a EntryRequiredResponse
+func (t CompleteUpload422JSONResponseBody) AsEntryRequiredResponse() (EntryRequiredResponse, error) {
+	var body EntryRequiredResponse
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromEntryRequiredResponse overwrites any union data inside the CompleteUpload422JSONResponseBody as the provided EntryRequiredResponse
+func (t *CompleteUpload422JSONResponseBody) FromEntryRequiredResponse(v EntryRequiredResponse) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeEntryRequiredResponse performs a merge with any union data inside the CompleteUpload422JSONResponseBody, using the provided EntryRequiredResponse
+func (t *CompleteUpload422JSONResponseBody) MergeEntryRequiredResponse(v EntryRequiredResponse) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsErrorResponse returns the union data inside the CompleteUpload422JSONResponseBody as a ErrorResponse
+func (t CompleteUpload422JSONResponseBody) AsErrorResponse() (ErrorResponse, error) {
+	var body ErrorResponse
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromErrorResponse overwrites any union data inside the CompleteUpload422JSONResponseBody as the provided ErrorResponse
+func (t *CompleteUpload422JSONResponseBody) FromErrorResponse(v ErrorResponse) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeErrorResponse performs a merge with any union data inside the CompleteUpload422JSONResponseBody, using the provided ErrorResponse
+func (t *CompleteUpload422JSONResponseBody) MergeErrorResponse(v ErrorResponse) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CompleteUpload422JSONResponseBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CompleteUpload422JSONResponseBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}

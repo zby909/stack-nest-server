@@ -149,6 +149,7 @@ func archiveTarget(destination, name, format string) (string, error) {
 	return target, nil
 }
 
+// detectSiteRoot 优先沿用已有入口，返回空路径时再查找可供选择的页面。
 func detectSiteRoot(directory string) (string, error) {
 	if isRegularFile(filepath.Join(directory, "index.html")) {
 		return directory, nil
@@ -165,13 +166,13 @@ func detectSiteRoot(directory string) (string, error) {
 			directories = append(directories, entry)
 		}
 	}
-	if len(directories) == 1 {
+	if len(directories) == 1 && !hiddenEntry(directories[0].Name()) {
 		nested := filepath.Join(directory, directories[0].Name())
 		if isRegularFile(filepath.Join(nested, "index.html")) {
 			return nested, nil
 		}
 	}
-	return "", project.NewInvalidArchiveError("压缩包根目录或唯一一级目录中必须包含 index.html 文件")
+	return "", nil
 }
 
 func isRegularFile(path string) bool {

@@ -45,6 +45,16 @@ func NewInvalidArchiveError(reason string) error {
 	return &InvalidArchiveError{Reason: reason}
 }
 
+// EntryRequiredError 表示文件有效但缺省首页不存在，客户端可以复用上传选择其中一项。
+type EntryRequiredError struct {
+	Entries []string
+}
+
+// Error 不将压缩包内的文件名写入日志。
+func (e *EntryRequiredError) Error() string {
+	return "未找到默认的 index.html，请选择一个 HTML 文件作为首页"
+}
+
 // Project 表示一个长期存在的静态项目。
 type Project struct {
 	ID          string       `json:"id"`
@@ -73,7 +83,8 @@ type Deployment struct {
 
 // CreateInput 是创建静态项目所需的数据。
 type CreateInput struct {
-	Empty        bool // 仅登记项目，所有版本由后续上传创建。
+	Entry        string // 从已校验归档中选择的首页相对路径，留空沿用默认入口。
+	Empty        bool   // 仅登记项目，所有版本由后续上传创建。
 	Preview      bool
 	Notes        string
 	DeploymentID string // 仅由服务端续传会话生成，用于确认重复发布。
@@ -128,7 +139,7 @@ type SiteAccess struct {
 type Publisher interface {
 	Changes(ctx context.Context, slug, base, target string) ([]FileChange, error)
 	OpenVersion(slug, slot string) (*os.Root, error)
-	PrepareDraft(ctx context.Context, slug, id, fileName string, source io.Reader) (PublishedFiles, error)
+	PrepareDraft(ctx context.Context, slug, id, fileName, entry string, source io.Reader) (PublishedFiles, error)
 	RemoveDraft(slug, id string) error
 	FilesAt(ctx context.Context, slug, slot string) ([]PublishedFile, error)
 	MeasureAt(ctx context.Context, slug, slot string) (PublishedFiles, error)
@@ -136,7 +147,7 @@ type Publisher interface {
 	Files(ctx context.Context, slug string, previous bool) ([]PublishedFile, error)
 	Measure(ctx context.Context, slug string, previous bool) (PublishedFiles, error)
 	SetPaused(slug string, paused bool) error
-	Publish(ctx context.Context, slug, fileName string, source io.Reader) (PublishedFiles, error)
+	Publish(ctx context.Context, slug, fileName, entry string, source io.Reader) (PublishedFiles, error)
 	CompletePublication(slug string) error
 	Delete(ctx context.Context, slug string) error
 	StageDelete(ctx context.Context, slug string) (Deletion, error)
@@ -166,6 +177,7 @@ type ExportedProject struct {
 
 // UpdateInput 只替换文件，保留项目身份、归属、地址和说明。
 type UpdateInput struct {
+	Entry          string
 	ReplaceDraftID string // 非空时仅替换这个待发布版，不能跟随最新草稿。
 	Preview        bool
 	Notes          string
@@ -177,6 +189,7 @@ type UpdateInput struct {
 
 // RevisionInput 将文件事务与数据库中的前后部署编号对应起来。
 type RevisionInput struct {
+	Entry     string
 	DraftID   string
 	Slug      string
 	ProjectID string

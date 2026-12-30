@@ -79,6 +79,15 @@ func (c *Client) Upload(ctx context.Context, file, statePath, notes string, prog
 
 // UploadReplacing 把替换目标固定在续传收据中，重试时不能改接另一草稿。
 func (c *Client) UploadReplacing(ctx context.Context, file, statePath, notes, replaceDraftID string, progress io.Writer) (Result, error) {
+	return c.upload(ctx, file, statePath, notes, replaceDraftID, "", progress)
+}
+
+// upload 只在确认时传递首页，保持上传编号、收据和草稿基线不变。
+func (c *Client) upload(ctx context.Context, file, statePath, notes, replaceDraftID, entry string, progress io.Writer) (Result, error) {
+	ext := strings.ToLower(filepath.Ext(file))
+	if entry != "" && ((ext != ".zip" && ext != ".rar") || !validEntryPath(entry)) {
+		return Result{}, errors.New("--entry 仅适用于 ZIP / RAR，请使用候选中的完整 HTML 相对路径")
+	}
 	if replaceDraftID != "" {
 		id := strings.TrimPrefix(replaceDraftID, "dep-")
 		parsed, err := uuid.Parse(id)
@@ -115,7 +124,7 @@ func (c *Client) UploadReplacing(ctx context.Context, file, statePath, notes, re
 		statePath = fmt.Sprintf(".stacknest-upload-%x.json", key[:12])
 	}
 	if progress != nil {
-		fmt.Fprintln(progress, "续传收据："+statePath)
+		fmt.Fprintln(progress, "续传收据："+c.terminalLine(statePath))
 	}
 	state, err := c.prepareState(statePath, p, filepath.Base(file), hex.EncodeToString(hasher.Sum(nil)), notes, info.Size(), replaceDraftID)
 	if err != nil {
@@ -126,16 +135,22 @@ func (c *Client) UploadReplacing(ctx context.Context, file, statePath, notes, re
 	if err = c.retry(ctx, func() error { return c.request(ctx, "POST", "uploads", body, nil, &status) }); err != nil {
 		return Result{}, err
 	}
+	versionID := "dep-" + state.Request.ID
+	if entry != "" && (status.Completed || currentID(p) == versionID || p.Draft != nil && p.Draft.ID == versionID) {
+		return Result{}, errors.New("该上传已完成，--entry 不能更改已有版本的首页。请去掉 --entry 查询原结果")
+	}
 	if err = c.sendChunks(ctx, f, state.Request, &status, progress); err != nil {
 		return Result{}, err
 	}
+	completion, _ := json.Marshal(struct {
+		Entry string `json:"entry,omitempty"`
+	}{Entry: entry})
 	var result Project
 	if err = c.retry(ctx, func() error {
-		return c.request(ctx, "POST", "uploads/"+state.Request.ID+"/complete", []byte("{}"), nil, &result)
+		return c.request(ctx, "POST", "uploads/"+state.Request.ID+"/complete", completion, nil, &result)
 	}); err != nil {
 		return Result{}, err
 	}
-	versionID := "dep-" + state.Request.ID
 	if result.ID != p.ID {
 		return Result{}, errors.New("项目身份已变化，请到后台核实")
 	}

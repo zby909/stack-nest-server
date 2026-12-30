@@ -262,12 +262,25 @@ paths:
       operationId: completeUpload
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: './components.yaml#/components/schemas/CompleteUploadRequest'}
       responses:
         '200': {description: 已发布，重复请求不会再次切换版本, content: {application/json: {schema: {$ref: './components.yaml#/components/schemas/Project'}}}}
-        '400': {description: 归档无效}
+        '400': {description: 请求体、归档或项目参数无效}
         '404': {description: 上传或项目不存在}
         '409': {description: 文件未传完、项目版本变化或本次上传的版本已不再保留}
-        '422': {description: SHA-256 校验失败}
+        '413': {description: 首页选择请求体超过 32 KiB}
+        '422':
+          description: SHA-256 校验失败，或归档缺少默认入口但存在可选 HTML 文件
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: './components.yaml#/components/schemas/EntryRequiredResponse'}
+                  - {$ref: './components.yaml#/components/schemas/ErrorResponse'}
         '429': {description: 另一个发布正在处理}
   /api/projects/{slug}/files:
     get:

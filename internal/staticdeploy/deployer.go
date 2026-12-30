@@ -35,7 +35,7 @@ func New(config Config) *Deployer {
 }
 
 // Publish 校验归档，记录发布标记，再通过同卷重命名公开完整目录。
-func (d *Deployer) Publish(ctx context.Context, slug, fileName string, source io.Reader) (project.PublishedFiles, error) {
+func (d *Deployer) Publish(ctx context.Context, slug, fileName, entry string, source io.Reader) (project.PublishedFiles, error) {
 	empty := project.PublishedFiles{}
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -62,7 +62,7 @@ func (d *Deployer) Publish(ctx context.Context, slug, fileName string, source io
 			_ = d.CompletePublication(slug)
 		}
 	}()
-	root, tempDir, stats, err := d.prepareSite(ctx, fileName, source)
+	root, tempDir, stats, err := d.prepareSite(ctx, fileName, entry, source)
 	if err != nil {
 		return empty, err
 	}

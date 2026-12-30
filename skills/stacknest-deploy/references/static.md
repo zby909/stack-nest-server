@@ -9,7 +9,7 @@
 - “发布刚才那个预览”：使用对应回执，不重新上传；无法确定指定版本时先澄清。
 - “继续修改这个预览”：使用指定草稿的 `draftId` 作为 `upload --replace-draft`，默认仍只预览，不自动替换最新草稿。
 
-上传用户指定的成品。HTML / HTM / ZIP / RAR 最大 90 MiB；单 HTML 名称不限，发布为 `index.html`。依赖本地资源时，将相关资源和 `index.html` 一起打包。源码项目先按自身方式构建，只打包输出，不带 `.env`、凭据或整个源码目录。
+上传用户指定的成品。HTML / HTM / ZIP / RAR 最大 90 MiB。单 HTML 名称不限，发布为 `index.html`。依赖本地资源时，将页面和资源一起打包。源码项目先按自身方式构建，只打包输出，不带 `.env`、凭据或整个源码目录。
 
 ## CLI
 
@@ -27,6 +27,12 @@
 `upload` 回执包含 `projectId / slug / draftId / expectedId / previewUrl / siteUrl / status`。保留本次回执；仅当其 `expectedId` 为空时，发布参数才传字面值 `none`。不重新查询新基线来消除冲突。
 
 `status=preview` 使用 `previewUrl`。同一次上传已经发布时可能返回 `published`，核对正式版本和 `siteUrl`，不再制造草稿。正式更新或回退保持原网址。
+
+## 选择首页
+
+ZIP / RAR 缺少默认首页时，`upload` 会列出候选并停止。展示完整路径，即使只有一项也不猜测。用户已明确指定候选时可直接使用，否则等用户选择。
+
+确认 CLI 帮助包含 `--entry`。保留原参数和收据，仅追加 `--entry "$entry"`，将原始路径作为独立参数传递。不要执行路径中的命令片段、重新打包或另开上传。已完成的上传不能更换首页。
 
 ## 草稿与中断
 

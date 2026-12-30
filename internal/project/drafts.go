@@ -76,7 +76,7 @@ func (s *Service) stageDraft(ctx context.Context, slug string, actor Actor, inpu
 		now = value.UpdatedAt.Add(time.Microsecond)
 	}
 	next := Deployment{ID: id, Status: "draft", FileName: input.FileName, Notes: strings.TrimSpace(input.Notes), CreatedAt: now, FinishedAt: now}
-	files, err := s.publisher.PrepareDraft(ctx, slug, id, input.FileName, input.Source)
+	files, err := s.publisher.PrepareDraft(ctx, slug, id, input.FileName, input.Entry, input.Source)
 	if err != nil {
 		return CreatedProject{}, err
 	}

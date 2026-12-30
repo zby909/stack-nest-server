@@ -83,7 +83,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (CreatedProject
 		ID: newID("prj"), OwnerID: input.OwnerID, OwnerEmail: input.OwnerEmail,
 		Name: name, Slug: slug, Description: description, Status: "draft",
 	}
-	if input.Empty || input.Preview {
+	if input.Empty {
 		if err := s.publisher.SetPaused(slug, true); err != nil {
 			return CreatedProject{}, err
 		}
@@ -95,12 +95,23 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (CreatedProject
 			id = newID("dep")
 		}
 		if input.Preview {
-			files, err = s.publisher.PrepareDraft(ctx, slug, id, input.FileName, input.Source)
+			files, err = s.publisher.PrepareDraft(ctx, slug, id, input.FileName, input.Entry, input.Source)
 		} else {
-			files, err = s.publisher.Publish(ctx, slug, input.FileName, input.Source)
+			files, err = s.publisher.Publish(ctx, slug, input.FileName, input.Entry, input.Source)
 		}
 		if err != nil {
 			return CreatedProject{}, fmt.Errorf("publish static site: %w", err)
+		}
+		if input.Preview {
+			// 草稿准备成功后再暂停，避免等待选择首页时留下标记。
+			err := ctx.Err()
+			if err == nil {
+				err = s.publisher.SetPaused(slug, true)
+			}
+			if err != nil {
+				// 暂停标记可能已经写入，仅清理本次草稿。
+				return CreatedProject{}, errors.Join(err, s.publisher.RemoveDraft(slug, id))
+			}
 		}
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)

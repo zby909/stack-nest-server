@@ -10,10 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const apiPrefix = "/api/deploy/v1/"
@@ -67,22 +67,16 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("HTTP %d: %s (request: %s)", e.Status, e.Message, e.RequestID)
 }
 
-// New 除本机 SSH 隧道外只接受 HTTPS，拒绝 URL 中的密码、查询参数和路径。
+// New 固定管理端来源，部署目标始终由 Token 绑定。
 func New(base, token string) (*Client, error) {
-	u, err := url.Parse(strings.TrimSpace(base))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, errors.New("STACKNEST_URL 必须是管理端完整地址，例如 https://stack-nest.example.com")
-	}
-	ip := net.ParseIP(u.Hostname())
-	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
-		return nil, errors.New("必须使用 HTTPS；HTTP 仅用于 localhost / 回环地址的本机隧道")
+	origin, err := adminOrigin(base)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("请通过 STACKNEST_DEPLOY_TOKEN 或 --token-file 提供凭据")
 	}
-	u.Path = ""
-	return &Client{BaseURL: strings.TrimRight(u.String(), "/"), Token: token, HTTP: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Wait: wait}, nil
+	return &Client{BaseURL: origin, Token: token, HTTP: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Wait: wait}, nil
 }
 
 // wait 支持 Ctrl+C 中止重试等待。
@@ -95,6 +89,16 @@ func wait(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// terminalLine 隐藏凭据和终端控制字符，保留中文及 Windows 路径分隔符。
+func (c *Client) terminalLine(value string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, strings.ReplaceAll(value, c.Token, "[redacted]"))
 }
 
 // request 单次发送固定来源请求；响应大小与错误文本均有上限。
@@ -131,15 +135,26 @@ func (c *Client) requestEndpoint(ctx context.Context, method, path string, body 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		message := "管理端请求失败，请检查服务状态"
 		var failure struct {
-			Error string `json:"error"`
+			Error   string          `json:"error"`
+			Code    string          `json:"code"`
+			Entries json.RawMessage `json:"entries"`
 		}
-		if json.Unmarshal(data, &failure) == nil && failure.Error != "" && len(failure.Error) < 2048 {
-			message = failure.Error
+		if json.Unmarshal(data, &failure) == nil {
+			switch {
+			case response.StatusCode == http.StatusUnprocessableEntity && failure.Code == "entry_required" &&
+				method == http.MethodPost && strings.HasPrefix(path, apiPrefix+"uploads/") && strings.HasSuffix(path, "/complete"):
+				message = c.entryPrompt(failure.Entries)
+			case failure.Error != "" && len(failure.Error) < 2048:
+				message = c.terminalLine(failure.Error)
+			}
 		}
-		message = strings.ReplaceAll(message, c.Token, "[redacted]")
+		requestID := response.Header.Get("X-Request-ID")
+		if len(requestID) > 128 {
+			requestID = ""
+		}
 		seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
 		seconds = max(1, min(10, seconds))
-		return &APIError{Status: response.StatusCode, Message: message, RequestID: response.Header.Get("X-Request-ID"), RetryAfter: time.Duration(seconds) * time.Second}
+		return &APIError{Status: response.StatusCode, Message: message, RequestID: c.terminalLine(requestID), RetryAfter: time.Duration(seconds) * time.Second}
 	}
 	if out == nil {
 		return nil

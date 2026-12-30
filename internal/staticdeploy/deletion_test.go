@@ -16,7 +16,7 @@ func pendingDeletion(t *testing.T) (*Deployer, project.Deletion, string) {
 	t.Helper()
 	root := t.TempDir()
 	deployer := New(Config{DataDir: root, MaxFiles: 10, MaxBytes: 1024})
-	if _, err := deployer.Publish(context.Background(), "demo", "site.zip", bytes.NewReader(testZip(t))); err != nil {
+	if _, err := deployer.Publish(context.Background(), "demo", "site.zip", "", bytes.NewReader(testZip(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := deployer.CompletePublication("demo"); err != nil {

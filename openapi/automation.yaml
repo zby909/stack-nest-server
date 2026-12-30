@@ -88,7 +88,15 @@ paths:
       - $ref: '#/components/parameters/UploadID'
     post:
       summary: Verify SHA-256 and create preview using a fixed deployment ID
-      description: Safe to repeat after response loss. Already started processing may continue after disconnection or Token revocation.
+      description: >-
+        Safe to repeat after response loss. Already started processing may continue after disconnection or Token revocation.
+        The body is optional and may be {}. When the archive has HTML candidates but no default index.html,
+        repeat the same completion request with {"entry":"candidate/path.html"}; the response is 422 until a candidate is selected.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompleteUploadRequest' }
       responses:
         '200':
           description: Project containing dep-{upload-id} as a retained draft or deployment; verify its status before publishing
@@ -96,7 +104,12 @@ paths:
             application/json:
               schema: { $ref: './components.yaml#/components/schemas/Project' }
         '409': { description: Incomplete upload, another draft exists, baseline changed or the uploaded version is no longer retained }
-        '422': { description: Checksum mismatch }
+        '413': { description: Completion selection body exceeds 32 KiB }
+        '422':
+          description: Checksum mismatch or an HTML entry must be selected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntryRequiredResponse' }
         '429': { description: Another completion is processing }
   /api/deploy/v1/publish:
     post:
@@ -223,6 +236,22 @@ components:
         expiresAt: { type: string, format: date-time }
         lastUsedAt: { type: string, format: date-time, nullable: true }
         createdBy: { type: string, format: email }
+    CompleteUploadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        entry: { type: string, maxLength: 1024, description: Selected HTML path from the entry_required response (up to 1024 UTF-8 bytes) }
+    EntryRequiredResponse:
+      type: object
+      required: [code, error, entries]
+      properties:
+        code: { type: string, enum: [entry_required] }
+        error: { type: string }
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { type: string, maxLength: 1024 }
     Upload:
       type: object
       additionalProperties: false
